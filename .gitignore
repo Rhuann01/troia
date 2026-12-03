@@ -1,0 +1,19 @@
+# Rust / Tauri
+target/
+**/*.rs.bk
+
+# Node / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Databases & Secrets
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*
+
+# OS
+.DS_Store
