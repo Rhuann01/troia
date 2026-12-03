@@ -1,0 +1,310 @@
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use troia_core::db::Database;
+use troia_core::orchestrator::{persist_scan_results, run_native_audit_for_asset};
+use troia_core::reports::{generate_html_report, generate_markdown_report, generate_sarif_report};
+
+fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "troia_list_assets",
+            "description": "Lista todos os projetos/sites (assets) cadastrados no Troia, incluindo pasta local, URLs e perfil de scan.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "troia_run_scan",
+            "description": "Executa os auditores nativos do Troia (banco/RLS, bundles JS, Source Maps, headers/CORS) em um asset autorizado e salva no SQLite.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "asset_id": { "type": "string", "description": "ID do asset retornado por troia_list_assets" },
+                    "profile": { "type": "string", "enum": ["passive_prod", "active_local"], "description": "Opcional: sobrescreve o perfil padrão do asset" }
+                },
+                "required": ["asset_id"]
+            }
+        },
+        {
+            "name": "troia_get_findings",
+            "description": "Lista vulnerabilidades e exposições encontradas pelo Troia, ordenadas por severidade.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "severity": { "type": "string", "enum": ["all", "critical", "high", "medium", "low"] },
+                    "status": { "type": "string", "enum": ["all", "pending", "confirmed", "fixed", "false_positive", "accepted_risk"] },
+                    "search": { "type": "string" }
+                }
+            }
+        },
+        {
+            "name": "troia_get_evidence",
+            "description": "Retorna os detalhes completos, sugestão de correção e evidências técnicas de um achado específico.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "finding_id": { "type": "string" }
+                },
+                "required": ["finding_id"]
+            }
+        },
+        {
+            "name": "troia_update_finding",
+            "description": "Atualiza o status de triagem de um achado (ex.: confirmed, fixed, false_positive).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "finding_id": { "type": "string" },
+                    "status": { "type": "string", "enum": ["pending", "confirmed", "fixed", "false_positive", "accepted_risk"] }
+                },
+                "required": ["finding_id", "status"]
+            }
+        },
+        {
+            "name": "troia_retest_finding",
+            "description": "Re-executa a auditoria no asset de um achado para verificar se a vulnerabilidade foi corrigida. Marca como 'fixed' automaticamente se não reproduzir.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "finding_id": { "type": "string" }
+                },
+                "required": ["finding_id"]
+            }
+        },
+        {
+            "name": "troia_export_report",
+            "description": "Gera um relatório de segurança dos achados do Troia nos formatos markdown, html ou sarif.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "format": { "type": "string", "enum": ["markdown", "html", "sarif"] }
+                }
+            }
+        }
+    ])
+}
+
+fn ok_text(value: Value) -> Value {
+    json!({
+        "content": [
+            {
+                "type": "text",
+                "text": serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into())
+            }
+        ]
+    })
+}
+
+fn err_text(msg: &str) -> Value {
+    json!({
+        "isError": true,
+        "content": [{ "type": "text", "text": msg }]
+    })
+}
+
+async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
+    let db = match Database::open(db_path) {
+        Ok(d) => d,
+        Err(e) => return err_text(&format!("Erro ao abrir SQLite: {}", e)),
+    };
+
+    match name {
+        "troia_list_assets" => match db.list_assets() {
+            Ok(assets) => ok_text(json!({ "assets": assets })),
+            Err(e) => err_text(&e.to_string()),
+        },
+        "troia_get_findings" => {
+            let sev = args.get("severity").and_then(|v| v.as_str());
+            let st = args.get("status").and_then(|v| v.as_str());
+            let q = args.get("search").and_then(|v| v.as_str());
+            match db.list_findings(sev, st, q) {
+                Ok(findings) => ok_text(json!({ "count": findings.len(), "findings": findings })),
+                Err(e) => err_text(&e.to_string()),
+            }
+        }
+        "troia_get_evidence" => {
+            let Some(id) = args.get("finding_id").and_then(|v| v.as_str()) else {
+                return err_text("finding_id é obrigatório");
+            };
+            match (db.get_finding(id), db.list_evidence_for_finding(id)) {
+                (Ok(finding), Ok(evidences)) => ok_text(json!({
+                    "finding": finding,
+                    "evidences": evidences
+                })),
+                (Err(e), _) | (_, Err(e)) => err_text(&e.to_string()),
+            }
+        }
+        "troia_update_finding" => {
+            let Some(id) = args.get("finding_id").and_then(|v| v.as_str()) else {
+                return err_text("finding_id é obrigatório");
+            };
+            let Some(status) = args.get("status").and_then(|v| v.as_str()) else {
+                return err_text("status é obrigatório");
+            };
+            match db.update_finding_status(id, status) {
+                Ok(()) => ok_text(json!({ "updated": true, "finding_id": id, "status": status })),
+                Err(e) => err_text(&e.to_string()),
+            }
+        }
+        "troia_run_scan" => {
+            let Some(asset_id) = args.get("asset_id").and_then(|v| v.as_str()) else {
+                return err_text("asset_id é obrigatório");
+            };
+            let profile_override = args.get("profile").and_then(|v| v.as_str());
+            let asset = match db.get_asset(asset_id) {
+                Ok(a) => a,
+                Err(e) => return err_text(&format!("Asset não encontrado: {}", e)),
+            };
+            let effective_profile = profile_override.unwrap_or(&asset.scan_profile).to_string();
+            drop(db);
+
+            let findings = match run_native_audit_for_asset(&asset, profile_override).await {
+                Ok(f) => f,
+                Err(e) => return err_text(&e.to_string()),
+            };
+
+            let db2 = match Database::open(db_path) {
+                Ok(d) => d,
+                Err(e) => return err_text(&e.to_string()),
+            };
+            match persist_scan_results(&db2, &asset, &effective_profile, &findings) {
+                Ok(summary) => ok_text(json!(summary)),
+                Err(e) => err_text(&e.to_string()),
+            }
+        }
+        "troia_retest_finding" => {
+            let Some(finding_id) = args.get("finding_id").and_then(|v| v.as_str()) else {
+                return err_text("finding_id é obrigatório");
+            };
+            let finding = match db.get_finding(finding_id) {
+                Ok(f) => f,
+                Err(e) => return err_text(&format!("Finding não encontrado: {}", e)),
+            };
+            let asset = match db.get_asset(&finding.asset_id) {
+                Ok(a) => a,
+                Err(e) => return err_text(&format!("Asset não encontrado: {}", e)),
+            };
+            let target_fp = finding.fingerprint.clone();
+            let effective_profile = asset.scan_profile.clone();
+            drop(db);
+
+            let new_findings = match run_native_audit_for_asset(&asset, None).await {
+                Ok(f) => f,
+                Err(e) => return err_text(&e.to_string()),
+            };
+
+            let still_present = new_findings.iter().any(|f| f.fingerprint == target_fp);
+            let db2 = match Database::open(db_path) {
+                Ok(d) => d,
+                Err(e) => return err_text(&e.to_string()),
+            };
+            let _ = persist_scan_results(&db2, &asset, &effective_profile, &new_findings);
+
+            if !still_present {
+                let _ = db2.update_finding_status(finding_id, "fixed");
+            }
+
+            ok_text(json!({
+                "finding_id": finding_id,
+                "still_vulnerable": still_present,
+                "new_status": if still_present { finding.status } else { "fixed".to_string() }
+            }))
+        }
+        "troia_export_report" => {
+            let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown");
+            match (db.get_dashboard_stats(), db.list_findings(None, None, None)) {
+                (Ok(stats), Ok(findings)) => {
+                    let content = match fmt {
+                        "html" => generate_html_report(&stats, &findings),
+                        "sarif" => generate_sarif_report(&findings),
+                        _ => generate_markdown_report(&stats, &findings),
+                    };
+                    ok_text(json!({ "format": fmt, "content": content }))
+                }
+                (Err(e), _) | (_, Err(e)) => err_text(&e.to_string()),
+            }
+        }
+        _ => err_text(&format!("Tool desconhecida: {}", name)),
+    }
+}
+
+pub async fn handle_json_rpc(db_path: &PathBuf, req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+
+    // Notifications without id don't expect a response
+    if method == "notifications/initialized" || id.is_none() {
+        return None;
+    }
+
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {
+                "tools": {}
+            },
+            "serverInfo": {
+                "name": "troia-mcp",
+                "version": "0.1.0"
+            }
+        }),
+        "ping" => json!({}),
+        "tools/list" => json!({
+            "tools": tool_definitions()
+        }),
+        "tools/call" => {
+            let params = req.get("params").cloned().unwrap_or(json!({}));
+            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            call_tool(db_path, name, &args).await
+        }
+        _ => {
+            return Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32601,
+                    "message": format!("Method not found: {}", method)
+                }
+            }));
+        }
+    };
+
+    Some(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_mcp_initialize_and_tools_list() {
+        let tmp_db = std::env::temp_dir().join(format!("troia_mcp_test_{}.db", std::process::id()));
+        let _ = Database::open(&tmp_db).unwrap();
+
+        let init_req = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize" });
+        let init_resp = handle_json_rpc(&tmp_db, &init_req).await.unwrap();
+        assert_eq!(init_resp["result"]["serverInfo"]["name"], "troia-mcp");
+
+        let list_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+        let list_resp = handle_json_rpc(&tmp_db, &list_req).await.unwrap();
+        let tools = list_resp["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 7);
+
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "troia_list_assets", "arguments": {} }
+        });
+        let call_resp = handle_json_rpc(&tmp_db, &call_req).await.unwrap();
+        assert!(call_resp["result"]["content"][0]["text"].is_string());
+
+        let _ = std::fs::remove_file(&tmp_db);
+    }
+}
