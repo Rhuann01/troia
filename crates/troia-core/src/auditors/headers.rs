@@ -1,0 +1,187 @@
+use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use serde_json::json;
+
+pub async fn audit_headers_and_exposed_files(
+    base_url: &str,
+    profile: &str,
+) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let client = build_http_client();
+    let base = base_url.trim_end_matches('/');
+
+    // 1. Security Headers & CORS check on root
+    if let Ok(resp) = client
+        .get(base)
+        .header("Origin", "https://evil-origin.example")
+        .send()
+        .await
+    {
+        let headers = resp.headers().clone();
+
+        // CORS reflection or wildcard with credentials
+        let acao = headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let acac = headers
+            .get("access-control-allow-credentials")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+
+        if acao == "https://evil-origin.example"
+            || (acao == "*" && acac.eq_ignore_ascii_case("true"))
+        {
+            findings.push(DiscoveredFinding {
+                title: "CORS Misconfiguration (Origin Reflection / Credentials)".into(),
+                description: format!(
+                    "O servidor respondeu com Access-Control-Allow-Origin: '{}' e Allow-Credentials: '{}', permitindo que sites externos façam requisições autenticadas.",
+                    acao, acac
+                ),
+                category: "Configuration".into(),
+                severity: "high".into(),
+                tool: "troia-headers".into(),
+                target: base.into(),
+                file_location: None,
+                remediation: Some("Restrinja Access-Control-Allow-Origin apenas aos domínios confiáveis do seu app.".into()),
+                fingerprint: make_fingerprint(&["cors-misconfig", base]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "http_headers".into(),
+                    summary: format!("ACAO: {} | ACAC: {}", acao, acac),
+                    payload_json: json!({
+                        "url": base,
+                        "sent_origin": "https://evil-origin.example",
+                        "access_control_allow_origin": acao,
+                        "access_control_allow_credentials": acac
+                    }).to_string(),
+                    masked: false,
+                }],
+            });
+        }
+
+        // Missing key security headers
+        let mut missing = Vec::new();
+        if !headers.contains_key("content-security-policy") {
+            missing.push("Content-Security-Policy");
+        }
+        if !headers.contains_key("x-frame-options") {
+            missing.push("X-Frame-Options");
+        }
+        if !headers.contains_key("x-content-type-options") {
+            missing.push("X-Content-Type-Options");
+        }
+        if base.starts_with("https://") && !headers.contains_key("strict-transport-security") {
+            missing.push("Strict-Transport-Security");
+        }
+
+        if !missing.is_empty() {
+            findings.push(DiscoveredFinding {
+                title: format!("Missing Security Headers ({})", missing.join(", ")),
+                description: format!(
+                    "Os headers de proteção {} estão ausentes na resposta principal, aumentando exposição a clickjacking e XSS.",
+                    missing.join(", ")
+                ),
+                category: "Headers & TLS".into(),
+                severity: "low".into(),
+                tool: "troia-headers".into(),
+                target: base.into(),
+                file_location: None,
+                remediation: Some("Adicione X-Content-Type-Options: nosniff, X-Frame-Options: DENY e Content-Security-Policy no middleware/proxy.".into()),
+                fingerprint: make_fingerprint(&["missing-headers", base]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "http_headers".into(),
+                    summary: format!("Ausentes: {}", missing.join(", ")),
+                    payload_json: json!({ "url": base, "missing_headers": missing }).to_string(),
+                    masked: false,
+                }],
+            });
+        }
+
+        // Insecure Set-Cookie flags
+        for cookie in headers.get_all("set-cookie") {
+            if let Ok(c_str) = cookie.to_str() {
+                let lower = c_str.to_lowercase();
+                if (lower.contains("session") || lower.contains("token") || lower.contains("auth"))
+                    && (!lower.contains("httponly") || !lower.contains("samesite"))
+                {
+                    findings.push(DiscoveredFinding {
+                        title: "Session Cookie Missing HttpOnly / SameSite Flags".into(),
+                        description: "Cookie de autenticação/sessão emitido sem flags HttpOnly ou SameSite, facilitando roubo via XSS ou CSRF.".into(),
+                        category: "Session & Auth".into(),
+                        severity: "medium".into(),
+                        tool: "troia-headers".into(),
+                        target: base.into(),
+                        file_location: None,
+                        remediation: Some("Configure os cookies de sessão com HttpOnly; Secure; SameSite=Lax (ou Strict).".into()),
+                        fingerprint: make_fingerprint(&["insecure-cookie", base]),
+                        evidences: vec![DiscoveredEvidence {
+                            kind: "http_headers".into(),
+                            summary: "Set-Cookie sem HttpOnly/SameSite".into(),
+                            payload_json: json!({ "set_cookie": c_str }).to_string(),
+                            masked: true,
+                        }],
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    // 2. Exposed sensitive files & debug endpoints
+    let paths: &[(&str, &str, &str, &str)] = if profile == "active_local" {
+        &[
+            ("/.env", "Exposed .env File", "critical", "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|="),
+            ("/.git/config", "Exposed .git/config Repository", "high", "[core]"),
+            ("/swagger.json", "Exposed Swagger/OpenAPI Spec", "low", "openapi"),
+            ("/openapi.json", "Exposed OpenAPI Spec", "low", "openapi"),
+            ("/.DS_Store", "Exposed .DS_Store File", "low", "Bud1"),
+        ]
+    } else {
+        &[
+            ("/.env", "Exposed .env File", "critical", "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|="),
+            ("/.git/config", "Exposed .git/config Repository", "high", "[core]"),
+        ]
+    };
+
+    for (path, title, sev, marker) in paths {
+        let url = format!("{}{}", base, path);
+        if let Ok(resp) = client.get(&url).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    let matched = marker
+                        .split('|')
+                        .any(|m| !m.is_empty() && body.contains(m));
+                    if matched && !body.trim_start().starts_with("<!doctype") && !body.trim_start().starts_with("<html") {
+                        findings.push(DiscoveredFinding {
+                            title: (*title).into(),
+                            description: format!(
+                                "O arquivo/endpoint sensível '{}' respondeu HTTP 200 publicamente.",
+                                url
+                            ),
+                            category: "Exposure".into(),
+                            severity: (*sev).into(),
+                            tool: "troia-headers".into(),
+                            target: url.clone(),
+                            file_location: None,
+                            remediation: Some(format!(
+                                "Bloqueie o acesso público a '{}' no servidor web (Nginx/Vercel) e rotacione quaisquer segredos expostos.",
+                                path
+                            )),
+                            fingerprint: make_fingerprint(&["exposed-file", &url]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "http_response".into(),
+                                summary: format!("HTTP 200 em {}", path),
+                                payload_json: json!({
+                                    "url": url,
+                                    "preview": body.chars().take(240).collect::<String>()
+                                }).to_string(),
+                                masked: true,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    findings
+}

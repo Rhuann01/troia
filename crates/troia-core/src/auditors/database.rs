@@ -1,0 +1,341 @@
+use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use reqwest::Url;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::time::Duration;
+use tokio::net::TcpStream;
+
+fn extract_supabase_creds(text: &str) -> Option<(String, String)> {
+    // Look for https://<ref>.supabase.co and JWT eyJ...
+    let mut sb_url = None;
+    let mut search = text;
+    while let Some(idx) = search.find(".supabase.co") {
+        let prefix = &search[..idx];
+        if let Some(http_idx) = prefix.rfind("https://") {
+            let candidate = format!("{}.supabase.co", &prefix[http_idx..]);
+            if candidate.len() < 80 && !candidate.contains(' ') && !candidate.contains('"') {
+                sb_url = Some(candidate);
+                break;
+            }
+        }
+        search = &search[idx + 12..];
+    }
+
+    let url = sb_url?;
+    // Find JWT starting with eyJ
+    let mut jwt = None;
+    let mut j_search = text;
+    while let Some(idx) = j_search.find("eyJ") {
+        let rest = &j_search[idx..];
+        let token: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-' || *c == '_')
+            .collect();
+        if token.matches('.').count() == 2 && token.len() > 80 {
+            jwt = Some(token);
+            break;
+        }
+        j_search = &j_search[idx + 3..];
+    }
+
+    jwt.map(|k| (url, k))
+}
+
+fn extract_firebase_rtdb_url(text: &str) -> Option<String> {
+    let mut search = text;
+    while let Some(idx) = search.find(".firebaseio.com") {
+        let prefix = &search[..idx];
+        if let Some(http_idx) = prefix.rfind("https://") {
+            let candidate = format!("{}.firebaseio.com", &prefix[http_idx..]);
+            if candidate.len() < 100 && !candidate.contains(' ') {
+                return Some(candidate);
+            }
+        }
+        search = &search[idx + 15..];
+    }
+    None
+}
+
+pub async fn audit_supabase_exposure(
+    supabase_url: &str,
+    anon_key: &str,
+) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let client = build_http_client();
+    let base = supabase_url.trim_end_matches('/');
+
+    // 1. Fetch PostgREST OpenAPI schema to list exposed tables
+    let schema_url = format!("{}/rest/v1/", base);
+    let Ok(resp) = client
+        .get(&schema_url)
+        .header("apikey", anon_key)
+        .header("Authorization", format!("Bearer {}", anon_key))
+        .send()
+        .await
+    else {
+        return findings;
+    };
+
+    if !resp.status().is_success() {
+        return findings;
+    }
+
+    let Ok(spec) = resp.json::<Value>().await else {
+        return findings;
+    };
+
+    let Some(paths) = spec.get("paths").and_then(|p| p.as_object()) else {
+        return findings;
+    };
+
+    for path_key in paths.keys().take(15) {
+        if path_key == "/" || path_key.starts_with("/rpc/") {
+            continue;
+        }
+        let table = path_key.trim_start_matches('/');
+        let probe_url = format!("{}/rest/v1/{}?select=*&limit=3", base, table);
+
+        if let Ok(t_resp) = client
+            .get(&probe_url)
+            .header("apikey", anon_key)
+            .header("Authorization", format!("Bearer {}", anon_key))
+            .header("Prefer", "count=exact")
+            .send()
+            .await
+        {
+            if t_resp.status().is_success() {
+                let content_range = t_resp
+                    .headers()
+                    .get("content-range")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("unknown")
+                    .to_string();
+
+                if let Ok(rows) = t_resp.json::<Vec<Value>>().await {
+                    if !rows.is_empty() {
+                        let cols: Vec<String> = rows
+                            .first()
+                            .and_then(|r| r.as_object())
+                            .map(|o| o.keys().cloned().collect())
+                            .unwrap_or_default();
+
+                        let row_count = content_range
+                            .split('/')
+                            .nth(1)
+                            .unwrap_or("?")
+                            .to_string();
+
+                        findings.push(DiscoveredFinding {
+                            title: format!(
+                                "Supabase Table '{}' Exposed Without Auth ({} rows)",
+                                table, row_count
+                            ),
+                            description: format!(
+                                "A tabela '{}' respondeu publicamente usando apenas a anon_key. {} registro(s) acessíveis com colunas: {}.",
+                                table,
+                                row_count,
+                                cols.join(", ")
+                            ),
+                            category: "Database & RLS".into(),
+                            severity: "critical".into(),
+                            tool: "troia-db".into(),
+                            target: format!("{}/rest/v1/{}", base, table),
+                            file_location: None,
+                            remediation: Some(format!(
+                                "ALTER TABLE public.{} ENABLE ROW LEVEL SECURITY;\nCREATE POLICY \"{}_owner_only\" ON public.{}\n  FOR ALL USING (auth.uid() = user_id);",
+                                table, table, table
+                            )),
+                            fingerprint: make_fingerprint(&["supabase-rls", base, table]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "database_exposure".into(),
+                                summary: format!(
+                                    "Tabela '{}': {} linhas visíveis | Colunas: {}",
+                                    table,
+                                    row_count,
+                                    cols.join(", ")
+                                ),
+                                payload_json: json!({
+                                    "table": table,
+                                    "total_rows": row_count,
+                                    "columns": cols,
+                                    "sample_count": rows.len()
+                                })
+                                .to_string(),
+                                masked: true,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    findings
+}
+
+pub async fn audit_firebase_rtdb(rtdb_url: &str) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let client = build_http_client();
+    let probe = format!("{}/.json?shallow=true", rtdb_url.trim_end_matches('/'));
+
+    if let Ok(resp) = client.get(&probe).send().await {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.text().await {
+                if body.trim() != "null" && body.trim_start().starts_with('{') {
+                    findings.push(DiscoveredFinding {
+                        title: "Firebase Realtime Database Publicly Readable".into(),
+                        description: format!(
+                            "O endpoint '{}' retornou dados sem autenticação (regra '.read': true).",
+                            probe
+                        ),
+                        category: "Database & RLS".into(),
+                        severity: "critical".into(),
+                        tool: "troia-db".into(),
+                        target: rtdb_url.into(),
+                        file_location: None,
+                        remediation: Some("{\n  \"rules\": {\n    \".read\": \"auth != null\",\n    \".write\": \"auth != null\"\n  }\n}".into()),
+                        fingerprint: make_fingerprint(&["firebase-rtdb", rtdb_url]),
+                        evidences: vec![DiscoveredEvidence {
+                            kind: "database_exposure".into(),
+                            summary: "RTDB respondeu HTTP 200 em /.json?shallow=true".into(),
+                            payload_json: json!({ "url": probe, "preview": body.chars().take(200).collect::<String>() }).to_string(),
+                            masked: true,
+                        }],
+                    });
+                }
+            }
+        }
+    }
+
+    findings
+}
+
+pub async fn audit_open_db_ports(target_url: &str) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let Ok(parsed) = Url::parse(target_url) else {
+        return findings;
+    };
+    let Some(host) = parsed.host_str() else {
+        return findings;
+    };
+
+    // Only probe non-localhost public/VPS hosts or explicit local tests
+    let db_ports = [
+        (5432, "PostgreSQL"),
+        (3306, "MySQL / MariaDB"),
+        (27017, "MongoDB"),
+        (6379, "Redis"),
+    ];
+
+    for (port, name) in db_ports {
+        let addr = format!("{}:{}", host, port);
+        if let Ok(Ok(_stream)) =
+            tokio::time::timeout(Duration::from_millis(800), TcpStream::connect(&addr)).await
+        {
+            if host != "localhost" && host != "127.0.0.1" {
+                findings.push(DiscoveredFinding {
+                    title: format!("Exposed {} Port ({}) on Public Host", name, port),
+                    description: format!(
+                        "A porta {} ({}) aceitou conexão TCP direta em '{}'. Bancos não devem ficar expostos à internet.",
+                        port, name, host
+                    ),
+                    category: "Database & Network".into(),
+                    severity: "critical".into(),
+                    tool: "troia-db".into(),
+                    target: addr.clone(),
+                    file_location: None,
+                    remediation: Some(format!(
+                        "Faça bind do {} apenas em 127.0.0.1 e bloqueie a porta {} no firewall (ufw deny {}/tcp).",
+                        name, port, port
+                    )),
+                    fingerprint: make_fingerprint(&["open-db-port", host, &port.to_string()]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "tcp_probe".into(),
+                        summary: format!("TCP connect bem-sucedido em {}", addr),
+                        payload_json: json!({ "host": host, "port": port, "service": name }).to_string(),
+                        masked: false,
+                    }],
+                });
+            }
+        }
+    }
+
+    findings
+}
+
+pub fn audit_local_sql_migrations(local_path: &str) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let root = Path::new(local_path);
+    let migrations_dir = root.join("supabase").join("migrations");
+    if !migrations_dir.exists() {
+        return findings;
+    }
+
+    if let Ok(entries) = std::fs::read_dir(&migrations_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("sql") {
+                if let Ok(sql) = std::fs::read_to_string(&p) {
+                    let upper = sql.to_uppercase();
+                    if upper.contains("SECURITY DEFINER") && !upper.contains("SET SEARCH_PATH") {
+                        findings.push(DiscoveredFinding {
+                            title: "Postgres SECURITY DEFINER Function Missing search_path".into(),
+                            description: format!(
+                                "A migration '{}' define função SECURITY DEFINER sem 'SET search_path', abrindo brecha para escalada de privilégio.",
+                                p.display()
+                            ),
+                            category: "Database & RLS".into(),
+                            severity: "high".into(),
+                            tool: "troia-db".into(),
+                            target: p.display().to_string(),
+                            file_location: Some(p.display().to_string()),
+                            remediation: Some("Adicione 'SET search_path = public, pg_temp' na definição da função.".into()),
+                            fingerprint: make_fingerprint(&["sec-definer", &p.to_string_lossy()]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "sql_migration".into(),
+                                summary: "SECURITY DEFINER sem SET search_path".into(),
+                                payload_json: json!({ "file": p.display().to_string() }).to_string(),
+                                masked: false,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    findings
+}
+
+pub async fn audit_databases_from_context(
+    target_url: Option<&str>,
+    js_text: &str,
+    local_path: Option<&str>,
+) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let mut combined_text = js_text.to_string();
+
+    if let Some(lp) = local_path {
+        for env_name in [".env", ".env.local", ".env.production"] {
+            if let Ok(c) = std::fs::read_to_string(Path::new(lp).join(env_name)) {
+                combined_text.push_str(&c);
+                combined_text.push('\n');
+            }
+        }
+        findings.extend(audit_local_sql_migrations(lp));
+    }
+
+    if let Some((sb_url, anon_key)) = extract_supabase_creds(&combined_text) {
+        findings.extend(audit_supabase_exposure(&sb_url, &anon_key).await);
+    }
+
+    if let Some(rtdb_url) = extract_firebase_rtdb_url(&combined_text) {
+        findings.extend(audit_firebase_rtdb(&rtdb_url).await);
+    }
+
+    if let Some(url) = target_url {
+        findings.extend(audit_open_db_ports(url).await);
+    }
+
+    findings
+}
