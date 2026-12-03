@@ -1,0 +1,567 @@
+import React, { useState } from "react";
+import {
+  ChevronDown,
+  Folder,
+  Globe,
+  KeyRound,
+  Loader2,
+  Pencil,
+  Play,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+import type { Asset } from "../types";
+import { AppleModal } from "../components/apple/AppleModal";
+import { AppleDropdown } from "../components/apple/AppleDropdown";
+import { useAppleToast } from "../components/apple/AppleToast";
+import { useTroiaActivity } from "../components/apple/ActivityContext";
+import { api } from "../lib/api";
+
+interface AssetsViewProps {
+  assets: Asset[];
+  onRefresh: () => void;
+  onScanComplete?: () => void;
+}
+
+export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProps) {
+  const { notify } = useAppleToast();
+  const { scanningAssetIds, startScan } = useTroiaActivity();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+
+  const [name, setName] = useState("");
+  const [localPath, setLocalPath] = useState("");
+  const [localUrl, setLocalUrl] = useState("");
+  const [prodUrl, setProdUrl] = useState("");
+  const [whitelistRaw, setWhitelistRaw] = useState("");
+  const [profile, setProfile] = useState<"passive_prod" | "active_local">("passive_prod");
+  const [showAuthFields, setShowAuthFields] = useState(false);
+  const [authMode, setAuthMode] = useState<"token" | "password" | "cookie">("password");
+  const [loginUrl, setLoginUrl] = useState("/api/login");
+  const [userAEmail, setUserAEmail] = useState("");
+  const [userAPassword, setUserAPassword] = useState("");
+  const [userBEmail, setUserBEmail] = useState("");
+  const [userBPassword, setUserBPassword] = useState("");
+  const [userAToken, setUserAToken] = useState("");
+  const [userBToken, setUserBToken] = useState("");
+  const [userACookie, setUserACookie] = useState("");
+  const [userBCookie, setUserBCookie] = useState("");
+  const [sampleResourceId, setSampleResourceId] = useState("");
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName("");
+    setLocalPath("");
+    setLocalUrl("");
+    setProdUrl("");
+    setWhitelistRaw("");
+    setProfile("passive_prod");
+    setAuthMode("password");
+    setLoginUrl("/api/login");
+    setUserAEmail("");
+    setUserAPassword("");
+    setUserBEmail("");
+    setUserBPassword("");
+    setUserAToken("");
+    setUserBToken("");
+    setUserACookie("");
+    setUserBCookie("");
+    setSampleResourceId("");
+    setShowAuthFields(false);
+  };
+
+  const openNewModal = () => {
+    resetForm();
+    setModalOpen(true);
+  };
+
+  const openEditModal = (a: Asset) => {
+    setEditingId(a.id);
+    setName(a.name);
+    setLocalPath(a.local_path ?? "");
+    setLocalUrl(a.local_url ?? "");
+    setProdUrl(a.prod_url ?? "");
+    setWhitelistRaw(a.whitelist.join(", "));
+    setProfile(a.scan_profile === "active_local" ? "active_local" : "passive_prod");
+    const cfg = a.auth_config ?? {};
+    setAuthMode(
+      cfg.auth_mode === "token" || cfg.auth_mode === "cookie" ? cfg.auth_mode : "password"
+    );
+    setLoginUrl(cfg.login_url ?? "/api/login");
+    setUserAEmail(cfg.user_a_email ?? "");
+    setUserAPassword(cfg.user_a_password ?? "");
+    setUserBEmail(cfg.user_b_email ?? "");
+    setUserBPassword(cfg.user_b_password ?? "");
+    setUserAToken(cfg.user_a_token ?? "");
+    setUserBToken(cfg.user_b_token ?? "");
+    setUserACookie(cfg.user_a_cookie ?? "");
+    setUserBCookie(cfg.user_b_cookie ?? "");
+    setSampleResourceId(cfg.sample_resource_id ?? "");
+    setShowAuthFields(
+      Boolean(
+        cfg.user_a_email ||
+          cfg.user_b_email ||
+          cfg.user_a_token ||
+          cfg.user_b_token ||
+          cfg.user_a_cookie
+      )
+    );
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    try {
+      const whitelist = whitelistRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const payload = {
+        name: name.trim(),
+        local_path: localPath.trim() || null,
+        local_url: localUrl.trim() || null,
+        prod_url: prodUrl.trim() || null,
+        whitelist,
+        scan_profile: profile,
+        auth_config: {
+          auth_mode: authMode,
+          login_url: loginUrl.trim() || null,
+          user_a_email: userAEmail.trim() || null,
+          user_a_password: userAPassword || null,
+          user_b_email: userBEmail.trim() || null,
+          user_b_password: userBPassword || null,
+          user_a_token: userAToken.trim() || null,
+          user_b_token: userBToken.trim() || null,
+          user_a_cookie: userACookie.trim() || null,
+          user_b_cookie: userBCookie.trim() || null,
+          admin_token: null,
+          sample_resource_id: sampleResourceId.trim() || null,
+        },
+      };
+
+      if (editingId) {
+        await api.updateAsset(editingId, payload);
+        notify({
+          kind: "success",
+          title: "Asset atualizado",
+          description: `${name} atualizado com sucesso.`,
+        });
+      } else {
+        await api.createAsset(payload);
+        notify({
+          kind: "success",
+          title: "Asset cadastrado",
+          description: `${name} adicionado com whitelist de escopo.`,
+        });
+      }
+
+      setModalOpen(false);
+      resetForm();
+      onRefresh();
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao salvar Asset",
+        description: String(err),
+      });
+    }
+  };
+
+  const handleDelete = async (asset: Asset) => {
+    await api.deleteAsset(asset.id);
+    notify({
+      kind: "info",
+      title: "Asset removido",
+      description: `${asset.name} foi removido do SQLite local.`,
+    });
+    onRefresh();
+  };
+
+  const triggerScan = (asset: Asset, profileOverride?: string, includeExternal = false) => {
+    startScan(asset, profileOverride, includeExternal, () => {
+      onRefresh();
+      onScanComplete?.();
+    });
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
+            Assets
+          </h1>
+          <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+            Seus apps locais e sites no ar autorizados para testes
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openNewModal}
+          className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium flex items-center gap-2 shadow-sm"
+        >
+          <Plus className="h-4 w-4" />
+          Novo Asset
+        </button>
+      </div>
+
+      {assets.length === 0 ? (
+        <div className="apple-card rounded-2xl py-14 px-6 text-center">
+          <p className="text-[14px] font-medium text-neutral-700 dark:text-neutral-200">
+            Nenhum projeto cadastrado ainda.
+          </p>
+          <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-1">
+            Clique em <strong>Novo Asset</strong> para conectar uma pasta local e/ou URL do seu site.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {assets.map((a) => {
+            const isScanning = scanningAssetIds.has(a.id);
+            return (
+              <div key={a.id} className="apple-card rounded-2xl p-5 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                      {a.name}
+                    </h3>
+                    <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-400">
+                      <ShieldCheck className="h-3 w-3" />
+                      {a.scan_profile === "passive_prod" ? "Produção (Passivo)" : "Local (Ativo)"}
+                    </span>
+                    {(a.auth_config?.user_a_token ||
+                      a.auth_config?.user_b_token ||
+                      a.auth_config?.user_a_email ||
+                      a.auth_config?.user_b_email ||
+                      a.auth_config?.user_a_cookie) && (
+                      <span className="inline-flex items-center gap-1 mt-1 ml-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                        <KeyRound className="h-3 w-3" />
+                        IDOR / Auth
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(a)}
+                      className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-blue-500 hover:bg-blue-500/10"
+                      title="Editar asset"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(a)}
+                      className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-rose-500 hover:bg-rose-500/10"
+                      title="Remover asset"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-[12px] text-neutral-600 dark:text-neutral-300">
+                  {a.local_path && (
+                    <div className="flex items-center gap-2 font-mono truncate">
+                      <Folder className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+                      <span className="truncate">{a.local_path}</span>
+                    </div>
+                  )}
+                  {(a.prod_url || a.local_url) && (
+                    <div className="flex items-center gap-2 font-mono truncate">
+                      <Globe className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+                      <span className="truncate">{a.prod_url || a.local_url}</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-black/6 dark:border-white/8 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => triggerScan(a)}
+                    className="apple-pressable flex-1 py-2 px-3 rounded-xl bg-blue-500 hover:bg-blue-600 disabled:opacity-60 text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
+                  >
+                    {isScanning ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Auditando...
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5" />
+                        Rodar Scan Nativo
+                      </>
+                    )}
+                  </button>
+
+                  <AppleDropdown
+                    align="right"
+                    trigger={
+                      <button
+                        type="button"
+                        disabled={isScanning}
+                        className="apple-card apple-pressable py-2 px-2.5 rounded-xl text-[12px] flex items-center gap-1"
+                        title="Escolher perfil de scan"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    }
+                    items={[
+                      {
+                        id: "prod",
+                        label: "Nativo — Produção (Passivo)",
+                        onSelect: () => triggerScan(a, "passive_prod", false),
+                      },
+                      {
+                        id: "local",
+                        label: "Nativo — Local / Staging (Ativo)",
+                        onSelect: () => triggerScan(a, "active_local", false),
+                      },
+                      {
+                        id: "full",
+                        label: "Completo (+ Scanners Linux)",
+                        onSelect: () => triggerScan(a, undefined, true),
+                      },
+                    ]}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <AppleModal
+        open={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          resetForm();
+        }}
+        title={editingId ? "Editar Asset" : "Novo Asset"}
+        subtitle="Conecte a pasta do projeto e as URLs autorizadas para o Troia testar"
+      >
+        <form onSubmit={handleSave} className="space-y-3.5 text-[13px] max-h-[75vh] overflow-y-auto pr-1">
+          <div>
+            <label className="block font-medium mb-1">Nome do Projeto *</label>
+            <input
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ex: Meu SaaS Next.js"
+              className="apple-card w-full px-3 py-2 rounded-xl outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Pasta Local (código-fonte)</label>
+            <input
+              value={localPath}
+              onChange={(e) => setLocalPath(e.target.value)}
+              placeholder="/home/rhuann/Documentos/Projetos/meu-app"
+              className="apple-card w-full px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-medium mb-1">URL Local</label>
+              <input
+                value={localUrl}
+                onChange={(e) => setLocalUrl(e.target.value)}
+                placeholder="http://localhost:3000"
+                className="apple-card w-full px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">URL Produção</label>
+              <input
+                value={prodUrl}
+                onChange={(e) => setProdUrl(e.target.value)}
+                placeholder="https://meuapp.com"
+                className="apple-card w-full px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Domínios na Whitelist (separados por vírgula)</label>
+            <input
+              value={whitelistRaw}
+              onChange={(e) => setWhitelistRaw(e.target.value)}
+              placeholder="localhost, meuapp.com, api.meuapp.com"
+              className="apple-card w-full px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Perfil Padrão de Scan</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setProfile("passive_prod")}
+                className={`apple-pressable py-2 px-3 rounded-xl border text-left ${
+                  profile === "passive_prod"
+                    ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold"
+                    : "border-black/10 dark:border-white/10"
+                }`}
+              >
+                Produção (Passivo / Seguro)
+              </button>
+              <button
+                type="button"
+                onClick={() => setProfile("active_local")}
+                className={`apple-pressable py-2 px-3 rounded-xl border text-left ${
+                  profile === "active_local"
+                    ? "border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold"
+                    : "border-black/10 dark:border-white/10"
+                }`}
+              >
+                Local / Staging (Ativo)
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAuthFields((v) => !v)}
+              className="apple-pressable text-[12px] font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1.5"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              {showAuthFields
+                ? "Ocultar Contas de Teste (IDOR)"
+                : "+ Adicionar Contas de Teste (IDOR & Auth)"}
+            </button>
+            {showAuthFields && (
+              <div className="mt-2.5 p-3 rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] space-y-2.5">
+                <div className="apple-card p-1 rounded-xl grid grid-cols-3 gap-1 text-[11px] font-medium">
+                  {(
+                    [
+                      ["password", "Email & Senha"],
+                      ["token", "Bearer Token"],
+                      ["cookie", "Cookie"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setAuthMode(mode)}
+                      className={`apple-pressable py-1 rounded-lg transition-colors ${
+                        authMode === mode
+                          ? "bg-blue-500 text-white"
+                          : "text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/8"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {authMode === "password" && (
+                  <div className="space-y-2">
+                    <input
+                      value={loginUrl}
+                      onChange={(e) => setLoginUrl(e.target.value)}
+                      placeholder="Rota de login (ex.: /api/login ou URL Supabase /auth/v1/token?grant_type=password)"
+                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={userAEmail}
+                        onChange={(e) => setUserAEmail(e.target.value)}
+                        placeholder="Email Usuário A"
+                        className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
+                      />
+                      <input
+                        type="password"
+                        value={userAPassword}
+                        onChange={(e) => setUserAPassword(e.target.value)}
+                        placeholder="Senha Usuário A"
+                        className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        value={userBEmail}
+                        onChange={(e) => setUserBEmail(e.target.value)}
+                        placeholder="Email Usuário B"
+                        className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
+                      />
+                      <input
+                        type="password"
+                        value={userBPassword}
+                        onChange={(e) => setUserBPassword(e.target.value)}
+                        placeholder="Senha Usuário B"
+                        className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {authMode === "token" && (
+                  <div className="space-y-2">
+                    <input
+                      value={userAToken}
+                      onChange={(e) => setUserAToken(e.target.value)}
+                      placeholder="Bearer Token — Usuário A (comum)"
+                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                    />
+                    <input
+                      value={userBToken}
+                      onChange={(e) => setUserBToken(e.target.value)}
+                      placeholder="Bearer Token — Usuário B (para testar IDOR)"
+                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                    />
+                  </div>
+                )}
+
+                {authMode === "cookie" && (
+                  <div className="space-y-2">
+                    <input
+                      value={userACookie}
+                      onChange={(e) => setUserACookie(e.target.value)}
+                      placeholder="Cookie — Usuário A (ex.: session=abc...)"
+                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                    />
+                    <input
+                      value={userBCookie}
+                      onChange={(e) => setUserBCookie(e.target.value)}
+                      placeholder="Cookie — Usuário B (para testar IDOR)"
+                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                    />
+                  </div>
+                )}
+
+                <input
+                  value={sampleResourceId}
+                  onChange={(e) => setSampleResourceId(e.target.value)}
+                  placeholder="ID de recurso do Usuário A (ex.: order_123)"
+                  className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="pt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setModalOpen(false);
+                resetForm();
+              }}
+              className="apple-pressable px-4 py-2 rounded-xl bg-black/5 dark:bg-white/10 font-medium"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-medium"
+            >
+              {editingId ? "Salvar Alterações" : "Salvar Asset"}
+            </button>
+          </div>
+        </form>
+      </AppleModal>
+    </div>
+  );
+}

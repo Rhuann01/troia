@@ -1,0 +1,404 @@
+import { useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Bug,
+  ChevronDown,
+  Clock,
+  Download,
+  Eye,
+  FileCode2,
+  Info,
+  RotateCw,
+  Search,
+  ShieldAlert,
+} from "lucide-react";
+import type { DashboardStats, Evidence, Finding, Severity } from "../types";
+import { AppleDropdown } from "../components/apple/AppleDropdown";
+import { AppleDrawer } from "../components/apple/AppleDrawer";
+import { useAppleToast } from "../components/apple/AppleToast";
+import { useTroiaActivity } from "../components/apple/ActivityContext";
+import { api } from "../lib/api";
+
+interface FindingsViewProps {
+  stats: DashboardStats;
+  findings: Finding[];
+  onRefresh: () => void;
+  onGoAssets: () => void;
+}
+
+const SEV_BADGE: Record<Severity, string> = {
+  critical: "bg-rose-500 text-white",
+  high: "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25",
+  medium: "bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/25",
+  low: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/25",
+  info: "bg-neutral-500/15 text-neutral-600 dark:text-neutral-400",
+};
+
+const STATUS_BADGE: Record<string, string> = {
+  pending: "bg-amber-500/15 text-amber-700 dark:text-amber-400",
+  confirmed: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+  fixed: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+  false_positive: "bg-neutral-500/15 text-neutral-500",
+  accepted_risk: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+};
+
+export function FindingsView({
+  stats,
+  findings,
+  onRefresh,
+  onGoAssets,
+}: FindingsViewProps) {
+  const { notify } = useAppleToast();
+  const { retestingFindingIds, startRetestFinding } = useTroiaActivity();
+  const [sevFilter, setSevFilter] = useState<string>("all");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<Finding | null>(null);
+  const [evidences, setEvidences] = useState<Evidence[]>([]);
+
+  const filtered = useMemo(() => {
+    return findings.filter((f) => {
+      if (sevFilter !== "all" && f.severity !== sevFilter) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        return (
+          f.title.toLowerCase().includes(q) ||
+          f.description.toLowerCase().includes(q) ||
+          f.target.toLowerCase().includes(q) ||
+          f.asset_name.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [findings, sevFilter, search]);
+
+  const openDetail = async (f: Finding) => {
+    setSelected(f);
+    try {
+      const ev = await api.listEvidence(f.id);
+      setEvidences(ev);
+    } catch {
+      setEvidences([]);
+    }
+  };
+
+  const changeStatus = async (id: string, status: string) => {
+    await api.updateFindingStatus(id, status);
+    notify({
+      kind: "success",
+      title: "Status atualizado",
+      description: `Achado marcado como "${status}".`,
+    });
+    onRefresh();
+  };
+
+  const handleExport = async (format: "markdown" | "html" | "sarif") => {
+    try {
+      const savedPath = await api.exportReportFile(format);
+      notify({
+        kind: "success",
+        title: "Relatório exportado!",
+        description: `Salvo em: ${savedPath}`,
+      });
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao exportar",
+        description: String(err),
+      });
+    }
+  };
+
+  const cards = [
+    { label: "Total findings", value: stats.total_findings, icon: <Bug className="h-4 w-4 text-neutral-600 dark:text-neutral-300" /> },
+    { label: "Pending", value: stats.pending, icon: <Clock className="h-4 w-4 text-amber-500" /> },
+    { label: "Critical", value: stats.critical, icon: <ShieldAlert className="h-4 w-4 text-rose-500" /> },
+    { label: "High", value: stats.high, icon: <AlertTriangle className="h-4 w-4 text-rose-400" /> },
+    { label: "Medium", value: stats.medium, icon: <AlertTriangle className="h-4 w-4 text-amber-500" /> },
+    { label: "Low", value: stats.low, icon: <Info className="h-4 w-4 text-blue-500" /> },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
+          Findings
+        </h1>
+        <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+          Visão geral de vulnerabilidades, exposição de bancos e evidências dos seus apps
+        </p>
+      </div>
+
+      {/* 6 Summary Cards */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        {cards.map((c) => (
+          <div key={c.label} className="apple-card rounded-2xl p-4">
+            <div className="text-[12px] font-medium text-neutral-500 dark:text-neutral-400">
+              {c.label}
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              {c.icon}
+              <span className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
+                {c.value}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filter & Actions Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar achados, URLs, tabelas..."
+              className="apple-card pl-8 pr-3 py-1.5 rounded-xl text-[13px] w-64 outline-none focus:ring-2 focus:ring-blue-500/40"
+            />
+          </div>
+
+          <div className="apple-card p-1 rounded-xl flex items-center gap-0.5">
+            {["all", "critical", "high", "medium", "low"].map((sev) => (
+              <button
+                key={sev}
+                type="button"
+                onClick={() => setSevFilter(sev)}
+                className={`apple-pressable px-2.5 py-1 rounded-lg text-[12px] font-medium capitalize transition-colors ${
+                  sevFilter === sev
+                    ? "bg-blue-500 text-white shadow-xs"
+                    : "text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/8"
+                }`}
+              >
+                {sev}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <AppleDropdown
+          align="right"
+          trigger={
+            <button
+              type="button"
+              className="apple-card apple-pressable px-3.5 py-1.5 rounded-xl text-[13px] font-medium flex items-center gap-2"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export</span>
+              <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+            </button>
+          }
+          items={[
+            {
+              id: "md",
+              label: "Exportar Markdown (.md)",
+              onSelect: () => handleExport("markdown"),
+            },
+            {
+              id: "pdf",
+              label: "Exportar HTML / PDF",
+              onSelect: () => handleExport("html"),
+            },
+            {
+              id: "sarif",
+              label: "Exportar SARIF (.sarif.json)",
+              onSelect: () => handleExport("sarif"),
+            },
+          ]}
+        />
+      </div>
+
+      {/* Findings Table */}
+      <div className="apple-card rounded-2xl overflow-hidden min-h-[calc(100vh-20.5rem)] flex flex-col">
+        {filtered.length === 0 ? (
+          <div className="py-16 px-6 text-center">
+            <div className="mx-auto h-12 w-12 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center mb-3">
+              <ShieldAlert className="h-6 w-6" />
+            </div>
+            <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
+              Nenhum achado registrado ainda
+            </h3>
+            <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
+              Cadastre seu primeiro app ou site em <strong>Assets</strong> para rodar as auditorias de banco exposto, segredos e APIs.
+            </p>
+            <button
+              type="button"
+              onClick={onGoAssets}
+              className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium"
+            >
+              Cadastrar primeiro Asset
+            </button>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-black/7 dark:border-white/8 text-[12px] text-neutral-500 dark:text-neutral-400">
+                  <th className="py-3 px-4 font-medium">Severity</th>
+                  <th className="py-3 px-4 font-medium">Vulnerability</th>
+                  <th className="py-3 px-4 font-medium">Asset</th>
+                  <th className="py-3 px-4 font-medium">Status</th>
+                  <th className="py-3 px-4 font-medium">Tool</th>
+                  <th className="py-3 px-4 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-black/6 dark:divide-white/6 text-[13px]">
+                {filtered.map((f) => (
+                  <tr
+                    key={f.id}
+                    className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+                  >
+                    <td className="py-3.5 px-4 align-top">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold capitalize ${
+                          SEV_BADGE[f.severity] ?? SEV_BADGE.info
+                        }`}
+                      >
+                        {f.severity}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 max-w-md">
+                      <button
+                        type="button"
+                        onClick={() => openDetail(f)}
+                        className="text-left font-semibold text-neutral-900 dark:text-neutral-100 hover:text-blue-600 dark:hover:text-blue-400"
+                      >
+                        {f.title}
+                      </button>
+                      <p className="text-[12px] text-neutral-500 dark:text-neutral-400 line-clamp-1 mt-0.5">
+                        {f.description}
+                      </p>
+                      <span className="inline-block mt-1 text-[11px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/8 text-neutral-600 dark:text-neutral-300">
+                        Evidence: {f.evidence_count}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 align-top">
+                      <span className="text-[12px] px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/8 font-mono text-neutral-700 dark:text-neutral-300">
+                        {f.target}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 align-top">
+                      <AppleDropdown
+                        align="left"
+                        trigger={
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize ${
+                              STATUS_BADGE[f.status] ?? STATUS_BADGE.pending
+                            }`}
+                          >
+                            {f.status.replace("_", " ")}
+                            <ChevronDown className="h-3 w-3 opacity-70" />
+                          </span>
+                        }
+                        items={[
+                          { id: "confirmed", label: "Confirmar", onSelect: () => changeStatus(f.id, "confirmed") },
+                          { id: "fixed", label: "Marcar como Corrigido", onSelect: () => changeStatus(f.id, "fixed") },
+                          { id: "false_positive", label: "Falso Positivo", onSelect: () => changeStatus(f.id, "false_positive") },
+                        ]}
+                      />
+                    </td>
+                    <td className="py-3.5 px-4 align-top text-[12px] text-neutral-500 dark:text-neutral-400">
+                      {f.tool}
+                    </td>
+                    <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openDetail(f)}
+                        className="apple-pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/8 mr-1"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        Ver
+                      </button>
+                      <button
+                        type="button"
+                        disabled={retestingFindingIds.has(f.id)}
+                        onClick={() => startRetestFinding(f, onRefresh)}
+                        className="apple-pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/8 disabled:opacity-60"
+                      >
+                        <RotateCw
+                          className={`h-3.5 w-3.5 ${
+                            retestingFindingIds.has(f.id) ? "animate-spin" : ""
+                          }`}
+                        />
+                        {retestingFindingIds.has(f.id) ? "Testando..." : "Retest"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Evidence & Remediation Drawer */}
+      <AppleDrawer
+        open={!!selected}
+        onClose={() => setSelected(null)}
+        title={selected?.title ?? ""}
+        subtitle={selected?.target}
+      >
+        {selected && (
+          <div className="space-y-5 text-[13px]">
+            <div>
+              <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
+                Descrição & Impacto
+              </h4>
+              <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                {selected.description}
+              </p>
+            </div>
+
+            {selected.file_location && (
+              <div className="apple-card rounded-xl p-3 flex items-center gap-2 font-mono text-[12px]">
+                <FileCode2 className="h-4 w-4 text-blue-500 shrink-0" />
+                <span>{selected.file_location}</span>
+              </div>
+            )}
+
+            {selected.remediation && (
+              <div>
+                <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-1.5">
+                  Como Corrigir
+                </h4>
+                <pre className="p-3.5 rounded-xl bg-neutral-950 text-emerald-300 text-[12px] whitespace-pre-wrap break-words font-mono leading-relaxed">
+                  {selected.remediation}
+                </pre>
+              </div>
+            )}
+
+            <div>
+              <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
+                Evidências ({evidences.length})
+              </h4>
+              {evidences.length === 0 ? (
+                <p className="text-neutral-500">Nenhuma evidência bruta anexada.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {evidences.map((ev) => {
+                    let formatted = ev.payload_json;
+                    try {
+                      formatted = JSON.stringify(JSON.parse(ev.payload_json), null, 2);
+                    } catch {
+                      // keep raw
+                    }
+                    return (
+                      <div key={ev.id} className="apple-card rounded-xl p-3.5">
+                        <div className="font-medium text-neutral-800 dark:text-neutral-200 mb-1.5">
+                          {ev.summary}
+                        </div>
+                        <pre className="text-[11px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-pre-wrap break-all leading-relaxed bg-black/[0.03] dark:bg-white/[0.04] p-2.5 rounded-lg">
+                          {formatted}
+                        </pre>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </AppleDrawer>
+    </div>
+  );
+}

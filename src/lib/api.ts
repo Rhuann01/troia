@@ -1,0 +1,156 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  Asset,
+  CreateAssetInput,
+  DashboardStats,
+  Evidence,
+  Finding,
+  McpInfo,
+  NotificationItem,
+  ScanRecord,
+  ScanRunSummary,
+  ToolStatus,
+} from "../types";
+
+const isTauri = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export const api = {
+  async getDashboardStats(): Promise<DashboardStats> {
+    if (!isTauri()) {
+      return {
+        total_findings: 0,
+        pending: 0,
+        critical: 0,
+        high: 0,
+        medium: 0,
+        low: 0,
+        assets_count: 0,
+        unread_notifications: 0,
+      };
+    }
+    return invoke<DashboardStats>("get_dashboard_stats");
+  },
+
+  async listAssets(): Promise<Asset[]> {
+    if (!isTauri()) return [];
+    return invoke<Asset[]>("list_assets");
+  },
+
+  async createAsset(input: CreateAssetInput): Promise<Asset> {
+    if (!isTauri()) {
+      throw new Error("Executando fora do Tauri desktop");
+    }
+    return invoke<Asset>("create_asset", { input });
+  },
+
+  async updateAsset(id: string, input: CreateAssetInput): Promise<Asset> {
+    if (!isTauri()) {
+      throw new Error("Executando fora do Tauri desktop");
+    }
+    return invoke<Asset>("update_asset", { id, input });
+  },
+
+  async deleteAsset(id: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("delete_asset", { id });
+  },
+
+  async listFindings(params?: {
+    severity?: string;
+    status?: string;
+    search?: string;
+  }): Promise<Finding[]> {
+    if (!isTauri()) return [];
+    return invoke<Finding[]>("list_findings", {
+      severity: params?.severity ?? null,
+      status: params?.status ?? null,
+      search: params?.search ?? null,
+    });
+  },
+
+  async updateFindingStatus(id: string, status: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("update_finding_status", { id, status });
+  },
+
+  async listEvidence(findingId: string): Promise<Evidence[]> {
+    if (!isTauri()) return [];
+    return invoke<Evidence[]>("list_evidence", { findingId });
+  },
+
+  async listNotifications(): Promise<NotificationItem[]> {
+    if (!isTauri()) return [];
+    return invoke<NotificationItem[]>("list_notifications");
+  },
+
+  async markNotificationRead(id: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("mark_notification_read", { id });
+  },
+
+  async getToolsStatus(): Promise<ToolStatus[]> {
+    if (!isTauri()) return [];
+    return invoke<ToolStatus[]>("get_tools_status");
+  },
+
+  async getMcpInfo(): Promise<McpInfo> {
+    if (!isTauri()) {
+      return {
+        binary_path: "troia-mcp",
+        db_path: "~/.local/share/troia/troia.db",
+      };
+    }
+    return invoke<McpInfo>("get_mcp_info");
+  },
+
+  async listScans(): Promise<ScanRecord[]> {
+    if (!isTauri()) return [];
+    return invoke<ScanRecord[]>("list_scans");
+  },
+
+  async runScan(
+    assetId: string,
+    profile?: string,
+    includeExternal?: boolean
+  ): Promise<ScanRunSummary> {
+    if (!isTauri()) {
+      throw new Error("Executando fora do Tauri desktop");
+    }
+    return invoke<ScanRunSummary>("run_scan", {
+      assetId,
+      profile: profile ?? null,
+      includeExternal: includeExternal ?? false,
+    });
+  },
+
+  async retestFinding(findingId: string): Promise<boolean> {
+    if (!isTauri()) return false;
+    return invoke<boolean>("retest_finding", { findingId });
+  },
+
+  async exportReportFile(format: "markdown" | "html" | "sarif"): Promise<string> {
+    if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
+    return invoke<string>("export_report_file", { format });
+  },
+
+  async getWebhookUrl(): Promise<string> {
+    if (!isTauri()) return "";
+    return invoke<string>("get_webhook_url");
+  },
+
+  async saveWebhookUrl(url: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("save_webhook_url", { url });
+  },
+
+  async testWebhook(url: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("test_webhook", { url });
+  },
+
+  async installTool(toolId: string): Promise<string> {
+    if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
+    return invoke<string>("install_tool", { toolId });
+  },
+};

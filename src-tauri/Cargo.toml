@@ -1,0 +1,16 @@
+[package]
+name = "troia-desktop"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+troia-core = { path = "../crates/troia-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+dirs.workspace = true
