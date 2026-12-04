@@ -1,6 +1,8 @@
 use super::{
-    build_http_client, make_fingerprint, mask_secret, DiscoveredEvidence, DiscoveredFinding,
+    build_http_client_for_asset, floor_char_boundary, is_url_in_whitelist, make_fingerprint,
+    mask_secret, read_body_limited, DiscoveredEvidence, DiscoveredFinding,
 };
+use crate::models::Asset;
 use reqwest::Url;
 use serde_json::json;
 use std::collections::HashSet;
@@ -140,9 +142,9 @@ fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> 
     for (label, sev, needles) in patterns {
         for needle in *needles {
             if let Some(idx) = text.find(needle) {
-                let start = idx.saturating_sub(12);
-                let end = (idx + needle.len() + 24).min(text.len());
-                let snippet = text.get(start..end).unwrap_or(needle);
+                let start = floor_char_boundary(text, idx.saturating_sub(12));
+                let end = floor_char_boundary(text, idx + needle.len() + 24);
+                let snippet = &text[start..end];
                 hits.push((*label, *sev, mask_secret(snippet)));
                 break;
             }
@@ -151,11 +153,18 @@ fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> 
     hits
 }
 
-pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
+pub async fn audit_web_bundles(base_url: &str, asset: &Asset) -> BundleScanResult {
     let mut findings = Vec::new();
     let mut collected_js_text = String::new();
     let mut extracted_api_paths = Vec::new();
-    let client = build_http_client();
+    if !is_url_in_whitelist(base_url, asset) {
+        return BundleScanResult {
+            findings,
+            collected_js_text,
+            extracted_api_paths,
+        };
+    }
+    let client = build_http_client_for_asset(asset);
     let Ok(base_parsed) = Url::parse(base_url) else {
         return BundleScanResult {
             findings,
@@ -171,17 +180,12 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
             extracted_api_paths,
         };
     };
-    let Ok(html) = resp.text().await else {
-        return BundleScanResult {
-            findings,
-            collected_js_text,
-            extracted_api_paths,
-        };
-    };
+    let html = read_body_limited(resp, 1024 * 1024).await;
 
     // Check __NEXT_DATA__ inline SSR JSON for sensitive field leaks
     if let Some(start) = html.find("__NEXT_DATA__") {
-        let slice = &html[start..html.len().min(start + 24000)];
+        let end_idx = start + floor_char_boundary(&html[start..], 24000);
+        let slice = &html[start..end_idx];
         let lower = slice.to_lowercase();
         let leaked_fields: Vec<&str> = [
             "password_hash",
@@ -233,7 +237,7 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
         let after = &rsc_search[pos..];
         let end = after
             .find("</script>")
-            .unwrap_or_else(|| after.len().min(24000));
+            .unwrap_or_else(|| floor_char_boundary(after, 24000));
         let lower = after[..end].to_lowercase();
         for key in rsc_keys {
             if lower.contains(key) && !rsc_leaked.contains(&key) {
@@ -241,7 +245,8 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
             }
         }
         let step = end.max("self.__next_f.push".len()).min(after.len());
-        rsc_search = &after[step..];
+        let safe_step = floor_char_boundary(after, step);
+        rsc_search = &after[safe_step.max(1)..];
     }
     if !rsc_leaked.is_empty() {
         findings.push(DiscoveredFinding {
@@ -281,7 +286,10 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                     if let Some(close) = after[1..].find(quote) {
                         let raw_src = &after[1..1 + close];
                         if let Ok(resolved) = base_parsed.join(raw_src) {
-                            script_urls.insert(resolved.to_string());
+                            let resolved_str = resolved.to_string();
+                            if is_url_in_whitelist(&resolved_str, asset) {
+                                script_urls.insert(resolved_str);
+                            }
                         }
                     }
                 }
@@ -301,7 +309,10 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                         let raw_href = &after[1..1 + close];
                         if raw_href.ends_with(".js") {
                             if let Ok(resolved) = base_parsed.join(raw_href) {
-                                script_urls.insert(resolved.to_string());
+                                let resolved_str = resolved.to_string();
+                                if is_url_in_whitelist(&resolved_str, asset) {
+                                    script_urls.insert(resolved_str);
+                                }
                             }
                         }
                     }
@@ -322,24 +333,35 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
         }
         if let Ok(js_resp) = client.get(&js_url).send().await {
             if js_resp.status().is_success() {
-                if let Ok(js_body) = js_resp.text().await {
+                let js_body = read_body_limited(js_resp, 2 * 1024 * 1024).await;
+                if collected_js_text.len() < 10 * 1024 * 1024 {
                     collected_js_text.push_str(&js_body);
                     collected_js_text.push('\n');
+                }
 
-                    for chunk in extract_js_chunk_refs(&js_body, &base_parsed) {
-                        if !visited.contains(&chunk) && queue.len() < 40 {
-                            queue.push(chunk);
-                        }
-                    }
-
-                    // Detect insecure token storage in localStorage
-                    if (js_body.contains("localStorage.setItem")
-                        || js_body.contains("sessionStorage.setItem"))
-                        && (js_body.contains("access_token")
-                            || js_body.contains("auth_token")
-                            || js_body.contains("jwt"))
+                for chunk in extract_js_chunk_refs(&js_body, &base_parsed) {
+                    if is_url_in_whitelist(&chunk, asset)
+                        && !visited.contains(&chunk)
+                        && queue.len() < 40
                     {
-                        findings.push(DiscoveredFinding {
+                        queue.push(chunk);
+                    }
+                }
+
+                // Detect insecure token storage in localStorage (proximity check)
+                let has_storage_token = ["localStorage.setItem(", "sessionStorage.setItem("]
+                    .iter()
+                    .any(|needle| {
+                        js_body.match_indices(needle).any(|(idx, _)| {
+                            let end_w = idx + floor_char_boundary(&js_body[idx..], 140);
+                            let window = &js_body[idx..end_w];
+                            window.contains("access_token")
+                                || window.contains("auth_token")
+                                || window.contains("jwt")
+                        })
+                    });
+                if has_storage_token {
+                    findings.push(DiscoveredFinding {
                             title: "Auth Token Stored in localStorage / sessionStorage".into(),
                             description: format!(
                                 "O bundle '{}' armazena tokens de autenticação em Web Storage, deixando a sessão vulnerável a roubo caso exista XSS.",
@@ -359,10 +381,10 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                                 masked: false,
                             }],
                         });
-                    }
+                }
 
-                    for (label, sev, masked_snippet) in find_secret_matches(&js_body) {
-                        findings.push(DiscoveredFinding {
+                for (label, sev, masked_snippet) in find_secret_matches(&js_body) {
+                    findings.push(DiscoveredFinding {
                             title: format!("{} Leaked in Public JS Bundle", label),
                             description: format!(
                                 "O bundle público '{}' contém indício de '{}', acessível a qualquer visitante pelo DevTools.",
@@ -382,16 +404,23 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                                 masked: true,
                             }],
                         });
-                    }
                 }
             }
         }
 
-        // Check for exposed Source Map (.js.map)
-        let map_url = format!("{}.map", js_url);
-        if let Ok(map_resp) = client.get(&map_url).send().await {
-            if map_resp.status().is_success() {
-                if let Ok(map_body) = map_resp.text().await {
+        // Check for exposed Source Map (.js.map), stripping query parameters
+        let map_url = if let Ok(mut parsed_js) = Url::parse(&js_url) {
+            let map_path = format!("{}.map", parsed_js.path());
+            parsed_js.set_path(&map_path);
+            parsed_js.set_query(None);
+            parsed_js.to_string()
+        } else {
+            format!("{}.map", js_url)
+        };
+        if is_url_in_whitelist(&map_url, asset) {
+            if let Ok(map_resp) = client.get(&map_url).send().await {
+                if map_resp.status().is_success() {
+                    let map_body = read_body_limited(map_resp, 256 * 1024).await;
                     if map_body.contains("\"mappings\"") && map_body.contains("\"sources\"") {
                         findings.push(DiscoveredFinding {
                             title: "Public Source Map (.js.map) Exposed".into(),

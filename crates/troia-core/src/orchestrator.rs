@@ -81,7 +81,7 @@ where
             24,
             "Varrendo HTML (__NEXT_DATA__/RSC), bundles .js e Source Maps...",
         );
-        let bundle_res = bundles::audit_web_bundles(url).await;
+        let bundle_res = bundles::audit_web_bundles(url, asset).await;
         js_text = bundle_res.collected_js_text;
         for p in bundle_res.extracted_api_paths {
             chained_urls.push((p, "js-bundle".into()));
