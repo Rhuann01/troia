@@ -1,4 +1,4 @@
-use super::build_http_client;
+use super::{build_http_client, read_body_limited};
 use std::path::Path;
 
 fn push_unique(stack: &mut Vec<String>, label: &str) {
@@ -44,7 +44,11 @@ pub fn analyze_stack_signals(
         .take(64_000)
         .collect::<String>()
         .to_lowercase();
-    let js_lower = js_text.to_lowercase();
+    let js_lower = js_text
+        .chars()
+        .take(256_000)
+        .collect::<String>()
+        .to_lowercase();
 
     let mut header_blob = String::new();
     let mut server_header: Option<String> = None;
@@ -183,7 +187,13 @@ pub fn analyze_stack_signals(
         linux_inferred = true;
     }
 
-    if header_blob.contains("github.com") || url_lower.contains(".github.io") {
+    let server_lower = server_header.as_deref().unwrap_or("").to_lowercase();
+    let powered_lower = powered_by_header.as_deref().unwrap_or("").to_lowercase();
+
+    if header_blob.contains("x-github-request-id:")
+        || server_lower.contains("github.com")
+        || url_lower.contains(".github.io")
+    {
         push_unique(&mut stack, "Infra: GitHub Pages");
         linux_inferred = true;
     }
@@ -209,6 +219,11 @@ pub fn analyze_stack_signals(
         if !lower_srv.contains("nginx")
             && !lower_srv.contains("apache")
             && !lower_srv.contains("cloudflare")
+            && !lower_srv.contains("caddy")
+            && !lower_srv.contains("envoy")
+            && !lower_srv.contains("vercel")
+            && !lower_srv.contains("heroku")
+            && !lower_srv.contains("microsoft-iis")
         {
             push_unique(&mut stack, &format!("Server: {}", srv));
         }
@@ -259,8 +274,7 @@ pub fn analyze_stack_signals(
         push_unique(&mut stack, "Backend: Python / Flask");
     }
 
-    if header_blob.contains("csrftoken")
-        || header_blob.contains("sessionid")
+    if (header_blob.contains("csrftoken") && header_blob.contains("sessionid"))
         || py_deps.contains("django")
         || has_file("manage.py")
     {
@@ -271,7 +285,7 @@ pub fn analyze_stack_signals(
         push_unique(&mut stack, "Backend: PHP / Laravel");
     } else if html_blob.contains("wp-content/") || html_blob.contains("wp-includes/") {
         push_unique(&mut stack, "Backend: WordPress / PHP");
-    } else if header_blob.contains("php")
+    } else if powered_lower.contains("php")
         || header_blob.contains("phpsessid")
         || has_file("composer.json")
     {
@@ -410,13 +424,24 @@ pub async fn detect_tech_stack(
                     headers.push((name.as_str().to_string(), v.to_string()));
                 }
             }
-            if let Ok(body) = resp.text().await {
-                html_raw = body;
-            }
+            html_raw = read_body_limited(resp, 256 * 1024).await;
         }
     }
 
-    analyze_stack_signals(base_url, &headers, &html_raw, js_text, local_path)
+    let js_owned = js_text.to_string();
+    let url_owned = base_url.map(str::to_string);
+    let lp_owned = local_path.map(str::to_string);
+    tokio::task::spawn_blocking(move || {
+        analyze_stack_signals(
+            url_owned.as_deref(),
+            &headers,
+            &html_raw,
+            &js_owned,
+            lp_owned.as_deref(),
+        )
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[cfg(test)]

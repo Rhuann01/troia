@@ -17,4 +17,6 @@ pub enum TroiaError {
     Io(#[from] std::io::Error),
     #[error("Validation error: {0}")]
     Validation(String),
+    #[error("Scan cancelled by user")]
+    Cancelled,
 }

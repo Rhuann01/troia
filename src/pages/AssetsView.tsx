@@ -59,6 +59,7 @@ export function AssetsView({
   const [userBToken, setUserBToken] = useState("");
   const [userACookie, setUserACookie] = useState("");
   const [userBCookie, setUserBCookie] = useState("");
+  const [adminToken, setAdminToken] = useState<string | null>(null);
   const [sampleResourceId, setSampleResourceId] = useState("");
 
   const resetForm = () => {
@@ -79,6 +80,7 @@ export function AssetsView({
     setUserBToken("");
     setUserACookie("");
     setUserBCookie("");
+    setAdminToken(null);
     setSampleResourceId("");
     setShowAuthFields(false);
   };
@@ -109,6 +111,7 @@ export function AssetsView({
     setUserBToken(cfg.user_b_token ?? "");
     setUserACookie(cfg.user_a_cookie ?? "");
     setUserBCookie(cfg.user_b_cookie ?? "");
+    setAdminToken(cfg.admin_token ?? null);
     setSampleResourceId(cfg.sample_resource_id ?? "");
     setShowAuthFields(
       Boolean(
@@ -149,7 +152,7 @@ export function AssetsView({
           user_b_token: userBToken.trim() || null,
           user_a_cookie: userACookie.trim() || null,
           user_b_cookie: userBCookie.trim() || null,
-          admin_token: null,
+          admin_token: adminToken,
           sample_resource_id: sampleResourceId.trim() || null,
         },
       };
@@ -622,16 +625,22 @@ export function AssetsView({
                 {authMode === "token" && (
                   <div className="space-y-2">
                     <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={userAToken}
                       onChange={(e) => setUserAToken(e.target.value)}
                       placeholder="Bearer Token — Usuário A (comum)"
-                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                      className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                     <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={userBToken}
                       onChange={(e) => setUserBToken(e.target.value)}
                       placeholder="Bearer Token — Usuário B (para testar IDOR)"
-                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                      className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                   </div>
                 )}
@@ -639,16 +648,22 @@ export function AssetsView({
                 {authMode === "cookie" && (
                   <div className="space-y-2">
                     <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={userACookie}
                       onChange={(e) => setUserACookie(e.target.value)}
                       placeholder="Cookie — Usuário A (ex.: session=abc...)"
-                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                      className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                     <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={userBCookie}
                       onChange={(e) => setUserBCookie(e.target.value)}
                       placeholder="Cookie — Usuário B (para testar IDOR)"
-                      className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
+                      className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                   </div>
                 )}

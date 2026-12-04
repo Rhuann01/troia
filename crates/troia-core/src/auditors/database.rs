@@ -1,4 +1,6 @@
-use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use super::{
+    build_http_client, make_fingerprint, read_body_limited, DiscoveredEvidence, DiscoveredFinding,
+};
 use reqwest::Url;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -42,16 +44,18 @@ fn extract_supabase_creds(text: &str) -> Option<(String, String)> {
 }
 
 fn extract_firebase_rtdb_url(text: &str) -> Option<String> {
-    let mut search = text;
-    while let Some(idx) = search.find(".firebaseio.com") {
-        let prefix = &search[..idx];
-        if let Some(http_idx) = prefix.rfind("https://") {
-            let candidate = format!("{}.firebaseio.com", &prefix[http_idx..]);
-            if candidate.len() < 100 && !candidate.contains(' ') {
-                return Some(candidate);
+    for suffix in [".firebaseio.com", ".firebasedatabase.app"] {
+        let mut search = text;
+        while let Some(idx) = search.find(suffix) {
+            let prefix = &search[..idx];
+            if let Some(http_idx) = prefix.rfind("https://") {
+                let candidate = format!("{}{}", &prefix[http_idx..], suffix);
+                if candidate.len() < 120 && !candidate.contains(' ') && !candidate.contains('"') {
+                    return Some(candidate);
+                }
             }
+            search = &search[idx + suffix.len()..];
         }
-        search = &search[idx + 15..];
     }
     None
 }
@@ -165,10 +169,11 @@ pub async fn audit_supabase_exposure(supabase_url: &str, anon_key: &str) -> Vec<
         });
     }
 
-    for path_key in paths.keys().take(15) {
-        if path_key == "/" || path_key.starts_with("/rpc/") {
-            continue;
-        }
+    for path_key in paths
+        .keys()
+        .filter(|k| *k != "/" && !k.starts_with("/rpc/"))
+        .take(15)
+    {
         let table = path_key.trim_start_matches('/');
         let probe_url = format!("{}/rest/v1/{}?select=*&limit=3", base, table);
 
@@ -253,29 +258,28 @@ pub async fn audit_firebase_rtdb(rtdb_url: &str) -> Vec<DiscoveredFinding> {
 
     if let Ok(resp) = client.get(&probe).send().await {
         if resp.status().is_success() {
-            if let Ok(body) = resp.text().await {
-                if body.trim() != "null" && body.trim_start().starts_with('{') {
-                    findings.push(DiscoveredFinding {
-                        title: "Firebase Realtime Database Publicly Readable".into(),
-                        description: format!(
-                            "O endpoint '{}' retornou dados sem autenticação (regra '.read': true).",
-                            probe
-                        ),
-                        category: "Database & RLS".into(),
-                        severity: "critical".into(),
-                        tool: "troia-db".into(),
-                        target: rtdb_url.into(),
-                        file_location: None,
-                        remediation: Some("{\n  \"rules\": {\n    \".read\": \"auth != null\",\n    \".write\": \"auth != null\"\n  }\n}".into()),
-                        fingerprint: make_fingerprint(&["firebase-rtdb", rtdb_url]),
-                        evidences: vec![DiscoveredEvidence {
-                            kind: "database_exposure".into(),
-                            summary: "RTDB respondeu HTTP 200 em /.json?shallow=true".into(),
-                            payload_json: json!({ "url": probe, "preview": body.chars().take(200).collect::<String>() }).to_string(),
-                            masked: true,
-                        }],
-                    });
-                }
+            let body = read_body_limited(resp, 128 * 1024).await;
+            if body.trim() != "null" && body.trim_start().starts_with('{') {
+                findings.push(DiscoveredFinding {
+                    title: "Firebase Realtime Database Publicly Readable".into(),
+                    description: format!(
+                        "O endpoint '{}' retornou dados sem autenticação (regra '.read': true).",
+                        probe
+                    ),
+                    category: "Database & RLS".into(),
+                    severity: "critical".into(),
+                    tool: "troia-db".into(),
+                    target: rtdb_url.into(),
+                    file_location: None,
+                    remediation: Some("{\n  \"rules\": {\n    \".read\": \"auth != null\",\n    \".write\": \"auth != null\"\n  }\n}".into()),
+                    fingerprint: make_fingerprint(&["firebase-rtdb", rtdb_url]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "database_exposure".into(),
+                        summary: "RTDB respondeu HTTP 200 em /.json?shallow=true".into(),
+                        payload_json: json!({ "url": probe, "preview": body.chars().take(200).collect::<String>() }).to_string(),
+                        masked: true,
+                    }],
+                });
             }
         }
     }
@@ -292,7 +296,11 @@ pub async fn audit_open_db_ports(target_url: &str) -> Vec<DiscoveredFinding> {
         return findings;
     };
 
-    // Only probe non-localhost public/VPS hosts or explicit local tests
+    // Only probe non-localhost public/VPS hosts
+    if matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+        return findings;
+    }
+
     let db_ports = [
         (5432, "PostgreSQL"),
         (3306, "MySQL / MariaDB"),
@@ -300,36 +308,43 @@ pub async fn audit_open_db_ports(target_url: &str) -> Vec<DiscoveredFinding> {
         (6379, "Redis"),
     ];
 
+    let mut handles = Vec::with_capacity(db_ports.len());
     for (port, name) in db_ports {
         let addr = format!("{}:{}", host, port);
-        if let Ok(Ok(_stream)) =
-            tokio::time::timeout(Duration::from_millis(800), TcpStream::connect(&addr)).await
-        {
-            if host != "localhost" && host != "127.0.0.1" {
-                findings.push(DiscoveredFinding {
-                    title: format!("Exposed {} Port ({}) on Public Host", name, port),
-                    description: format!(
-                        "A porta {} ({}) aceitou conexão TCP direta em '{}'. Bancos não devem ficar expostos à internet.",
-                        port, name, host
-                    ),
-                    category: "Database & Network".into(),
-                    severity: "critical".into(),
-                    tool: "troia-db".into(),
-                    target: addr.clone(),
-                    file_location: None,
-                    remediation: Some(format!(
-                        "Faça bind do {} apenas em 127.0.0.1 e bloqueie a porta {} no firewall (ufw deny {}/tcp).",
-                        name, port, port
-                    )),
-                    fingerprint: make_fingerprint(&["open-db-port", host, &port.to_string()]),
-                    evidences: vec![DiscoveredEvidence {
-                        kind: "tcp_probe".into(),
-                        summary: format!("TCP connect bem-sucedido em {}", addr),
-                        payload_json: json!({ "host": host, "port": port, "service": name }).to_string(),
-                        masked: false,
-                    }],
-                });
-            }
+        let host_owned = host.to_string();
+        handles.push(tokio::spawn(async move {
+            let open = tokio::time::timeout(Duration::from_millis(800), TcpStream::connect(&addr))
+                .await
+                .is_ok_and(|r| r.is_ok());
+            (port, name, addr, host_owned, open)
+        }));
+    }
+
+    for h in handles {
+        if let Ok((port, name, addr, host_owned, true)) = h.await {
+            findings.push(DiscoveredFinding {
+                title: format!("Exposed {} Port ({}) on Public Host", name, port),
+                description: format!(
+                    "A porta {} ({}) aceitou conexão TCP direta em '{}'. Bancos não devem ficar expostos à internet.",
+                    port, name, host_owned
+                ),
+                category: "Database & Network".into(),
+                severity: "critical".into(),
+                tool: "troia-db".into(),
+                target: addr.clone(),
+                file_location: None,
+                remediation: Some(format!(
+                    "Faça bind do {} apenas em 127.0.0.1 e bloqueie a porta {} no firewall (ufw deny {}/tcp).",
+                    name, port, port
+                )),
+                fingerprint: make_fingerprint(&["open-db-port", &host_owned, &port.to_string()]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "tcp_probe".into(),
+                    summary: format!("TCP connect bem-sucedido em {}", addr),
+                    payload_json: json!({ "host": host_owned, "port": port, "service": name }).to_string(),
+                    masked: false,
+                }],
+            });
         }
     }
 
@@ -415,15 +430,25 @@ pub async fn audit_databases_from_context(
     let mut findings = Vec::new();
     let mut combined_text = js_text.to_string();
 
-    if let Some(lp) = local_path {
-        for env_name in [".env", ".env.local", ".env.production"] {
-            if let Ok(c) = std::fs::read_to_string(Path::new(lp).join(env_name)) {
-                combined_text.push_str(&c);
-                combined_text.push('\n');
+    let lp_owned = local_path.map(str::to_string);
+    let (sql_findings, env_text) = tokio::task::spawn_blocking(move || {
+        let mut f = Vec::new();
+        let mut env = String::new();
+        if let Some(lp) = lp_owned.as_deref() {
+            for env_name in [".env", ".env.local", ".env.production"] {
+                if let Ok(c) = std::fs::read_to_string(Path::new(lp).join(env_name)) {
+                    env.push_str(&c);
+                    env.push('\n');
+                }
             }
+            f = audit_local_sql_migrations(lp);
         }
-        findings.extend(audit_local_sql_migrations(lp));
-    }
+        (f, env)
+    })
+    .await
+    .unwrap_or_default();
+    findings.extend(sql_findings);
+    combined_text.push_str(&env_text);
 
     if let Some((sb_url, anon_key)) = extract_supabase_creds(&combined_text) {
         findings.extend(audit_supabase_exposure(&sb_url, &anon_key).await);

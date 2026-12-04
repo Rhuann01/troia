@@ -15,6 +15,7 @@ interface AppleSelectProps {
   placeholder?: string;
   className?: string;
   align?: "left" | "right";
+  disabled?: boolean;
 }
 
 export function AppleSelect({
@@ -24,8 +25,25 @@ export function AppleSelect({
   placeholder = "Selecionar...",
   className = "",
   align = "left",
+  disabled = false,
 }: AppleSelectProps) {
   const current = options.find((o) => o.value === value);
+
+  if (disabled) {
+    return (
+      <button
+        type="button"
+        disabled
+        className={`apple-card px-3 py-2 rounded-xl text-[12px] font-medium flex items-center justify-between gap-2 min-w-[160px] text-neutral-800 dark:text-neutral-100 opacity-50 cursor-not-allowed ${className}`}
+      >
+        <span className="flex items-center gap-1.5 truncate">
+          {current?.icon}
+          <span className="truncate">{current?.label ?? placeholder}</span>
+        </span>
+        <ChevronDown className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+      </button>
+    );
+  }
 
   return (
     <AppleDropdown

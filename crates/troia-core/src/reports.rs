@@ -522,29 +522,59 @@ pub fn generate_html_report_full(
 }
 
 pub fn generate_sarif_report(findings: &[Finding]) -> String {
-    let results: Vec<_> = findings
-        .iter()
-        .map(|f| {
-            let level = match f.severity.as_str() {
-                "critical" | "high" => "error",
-                "medium" => "warning",
-                _ => "note",
-            };
-            json!({
-                "ruleId": f.fingerprint,
-                "level": level,
-                "message": { "text": format!("{}: {}", f.title, f.description) },
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": {
-                            "uri": f.file_location.as_deref().unwrap_or(&f.target)
-                        }
-                    }
-                }]
-            })
-        })
-        .collect();
+    let mut rules_map = std::collections::BTreeMap::new();
+    let mut results = Vec::with_capacity(findings.len());
 
+    for f in findings {
+        let slug: String = f
+            .category
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let rule_id = format!("troia/{}/{}", f.tool, slug.trim_matches('-'));
+        rules_map.entry(rule_id.clone()).or_insert_with(|| {
+            json!({
+                "id": rule_id,
+                "name": f.category,
+                "shortDescription": { "text": f.title },
+                "help": { "text": f.remediation.as_deref().unwrap_or(&f.description) }
+            })
+        });
+
+        let level = match f.severity.as_str() {
+            "critical" | "high" => "error",
+            "medium" => "warning",
+            _ => "note",
+        };
+        let raw_loc = f.file_location.as_deref().unwrap_or(&f.target);
+        let (uri, start_line) = match raw_loc.rsplit_once(':') {
+            Some((path_part, line_part)) if !path_part.is_empty() && !path_part.ends_with("//") => {
+                if let Ok(line_num) = line_part.parse::<u64>() {
+                    (path_part, Some(line_num.max(1)))
+                } else {
+                    (raw_loc, None)
+                }
+            }
+            _ => (raw_loc, None),
+        };
+        let mut phys_loc = json!({
+            "artifactLocation": { "uri": uri }
+        });
+        if let Some(line_num) = start_line {
+            phys_loc["region"] = json!({ "startLine": line_num });
+        }
+
+        results.push(json!({
+            "ruleId": rule_id,
+            "level": level,
+            "message": { "text": format!("{}: {}", f.title, f.description) },
+            "partialFingerprints": { "primaryLocationLineHash": f.fingerprint },
+            "locations": [{ "physicalLocation": phys_loc }]
+        }));
+    }
+
+    let rules: Vec<serde_json::Value> = rules_map.into_values().collect();
     let sarif = json!({
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
         "version": "2.1.0",
@@ -552,7 +582,8 @@ pub fn generate_sarif_report(findings: &[Finding]) -> String {
             "tool": {
                 "driver": {
                     "name": "Troia AppSec Studio",
-                    "version": "0.1.0"
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "rules": rules
                 }
             },
             "results": results
@@ -567,4 +598,5 @@ fn escape_html(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }

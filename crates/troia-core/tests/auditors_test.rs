@@ -80,7 +80,19 @@ async fn test_headers_bundles_and_supabase_auditors() {
     assert!(h_findings.iter().any(|f| f.title.contains("CORS")));
     assert!(h_findings.iter().any(|f| f.title.contains(".env")));
 
-    let b_res = bundles::audit_web_bundles(&base_url).await;
+    let asset = Asset {
+        id: "1".into(),
+        name: "Mock".into(),
+        local_path: None,
+        local_url: Some(base_url.clone()),
+        prod_url: None,
+        whitelist: vec!["127.0.0.1".into()],
+        scan_profile: "active_local".into(),
+        auth_config: Default::default(),
+        tech_stack: vec![],
+        created_at: "".into(),
+    };
+    let b_res = bundles::audit_web_bundles(&base_url, &asset).await;
     assert!(b_res
         .findings
         .iter()

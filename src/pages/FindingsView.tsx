@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Ban,
@@ -65,7 +65,11 @@ export function FindingsView({
   const [sevFilter, setSevFilter] = useState<string>("all");
   const [assetFilter, setAssetFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<Finding | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = useMemo(
+    () => findings.find((f) => f.id === selectedId) ?? null,
+    [findings, selectedId]
+  );
   const [evidences, setEvidences] = useState<Evidence[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [ctxMenu, setCtxMenu] = useState<{
@@ -93,24 +97,76 @@ export function FindingsView({
     });
   }, [findings, sevFilter, assetFilter, search]);
 
-  const openDetail = async (f: Finding) => {
-    setSelected(f);
-    try {
-      const ev = await api.listEvidence(f.id);
-      setEvidences(ev);
-    } catch {
+  useEffect(() => {
+    const visible = new Set(filtered.map((f) => f.id));
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set(Array.from(prev).filter((id) => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filtered]);
+
+  useEffect(() => {
+    if (!selectedId) {
       setEvidences([]);
+      return;
     }
+    let cancelled = false;
+    setEvidences([]);
+    api
+      .listEvidence(selectedId)
+      .then((ev) => {
+        if (!cancelled) setEvidences(ev);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setEvidences([]);
+          notify({
+            kind: "error",
+            title: "Erro ao carregar evidências",
+            description: String(err),
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedId, notify]);
+
+  const formattedEvidences = useMemo(
+    () =>
+      evidences.map((ev) => {
+        let formatted = ev.payload_json;
+        try {
+          formatted = JSON.stringify(JSON.parse(ev.payload_json), null, 2);
+        } catch {
+          // keep raw
+        }
+        return { ...ev, formatted };
+      }),
+    [evidences]
+  );
+
+  const openDetail = (f: Finding) => {
+    setSelectedId(f.id);
   };
 
   const changeStatus = async (id: string, status: string) => {
-    await api.updateFindingStatus(id, status);
-    notify({
-      kind: "success",
-      title: "Status atualizado",
-      description: `Achado marcado como "${status}".`,
-    });
-    onRefresh();
+    try {
+      await api.updateFindingStatus(id, status);
+      notify({
+        kind: "success",
+        title: "Status atualizado",
+        description: `Achado marcado como "${status}".`,
+      });
+      onRefresh();
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao atualizar status",
+        description: String(err),
+      });
+    }
   };
 
   const toggleSelect = (id: string) => {
@@ -122,8 +178,11 @@ export function FindingsView({
     });
   };
 
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((f) => selectedIds.has(f.id));
+
   const toggleAllFiltered = () => {
-    if (selectedIds.size === filtered.length && filtered.length > 0) {
+    if (allFilteredSelected) {
       setSelectedIds(new Set());
     } else {
       setSelectedIds(new Set(filtered.map((f) => f.id)));
@@ -133,27 +192,43 @@ export function FindingsView({
   const batchUpdateStatus = async (status: string, idsOverride?: string[]) => {
     const ids = idsOverride ?? Array.from(selectedIds);
     if (ids.length === 0) return;
-    await Promise.all(ids.map((id) => api.updateFindingStatus(id, status)));
-    notify({
-      kind: "success",
-      title: "Status atualizado",
-      description: `${ids.length} achado(s) marcado(s) como "${status}".`,
-    });
-    setSelectedIds(new Set());
-    onRefresh();
+    try {
+      await Promise.all(ids.map((id) => api.updateFindingStatus(id, status)));
+      notify({
+        kind: "success",
+        title: "Status atualizado",
+        description: `${ids.length} achado(s) marcado(s) como "${status}".`,
+      });
+      setSelectedIds(new Set());
+      onRefresh();
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro na atualização em lote",
+        description: String(err),
+      });
+    }
   };
 
   const batchDelete = async (idsOverride?: string[]) => {
     const ids = idsOverride ?? Array.from(selectedIds);
     if (ids.length === 0) return;
-    const count = await api.deleteFindings(ids);
-    notify({
-      kind: "info",
-      title: "Achados removidos",
-      description: `${count} achado(s) excluído(s).`,
-    });
-    setSelectedIds(new Set());
-    onRefresh();
+    try {
+      const count = await api.deleteFindings(ids);
+      notify({
+        kind: "info",
+        title: "Achados removidos",
+        description: `${count} achado(s) excluído(s).`,
+      });
+      setSelectedIds(new Set());
+      onRefresh();
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao excluir achados",
+        description: String(err),
+      });
+    }
   };
 
   const explainImpact = (f: Finding): { impact: string; verify: string } => {
@@ -263,7 +338,7 @@ export function FindingsView({
           </div>
 
           <div className="apple-card p-1 rounded-xl flex items-center gap-0.5">
-            {["all", "critical", "high", "medium", "low"].map((sev) => (
+            {["all", "critical", "high", "medium", "low", "info"].map((sev) => (
               <button
                 key={sev}
                 type="button"
@@ -331,19 +406,43 @@ export function FindingsView({
             <div className="mx-auto h-12 w-12 rounded-2xl bg-blue-500/10 text-blue-500 flex items-center justify-center mb-3">
               <ShieldAlert className="h-6 w-6" />
             </div>
-            <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
-              Nenhum achado registrado ainda
-            </h3>
-            <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
-              Cadastre seu primeiro app ou site em <strong>Assets</strong> para rodar as auditorias de banco exposto, segredos e APIs.
-            </p>
-            <button
-              type="button"
-              onClick={onGoAssets}
-              className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium"
-            >
-              Cadastrar primeiro Asset
-            </button>
+            {findings.length > 0 ? (
+              <>
+                <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                  Nenhum achado corresponde aos filtros
+                </h3>
+                <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
+                  Ajuste a busca, severidade ou filtro de asset para visualizar outros registros.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSevFilter("all");
+                    setAssetFilter("all");
+                    setSearch("");
+                  }}
+                  className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-black/6 dark:bg-white/10 text-[13px] font-medium"
+                >
+                  Limpar filtros
+                </button>
+              </>
+            ) : (
+              <>
+                <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
+                  Nenhum achado registrado ainda
+                </h3>
+                <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
+                  Cadastre seu primeiro app ou site em <strong>Assets</strong> para rodar as auditorias de banco exposto, segredos e APIs.
+                </p>
+                <button
+                  type="button"
+                  onClick={onGoAssets}
+                  className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium"
+                >
+                  Cadastrar primeiro Asset
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -357,7 +456,7 @@ export function FindingsView({
                       className="text-neutral-400 hover:text-blue-500 flex items-center"
                       title="Selecionar todos"
                     >
-                      {selectedIds.size === filtered.length && filtered.length > 0 ? (
+                      {allFilteredSelected ? (
                         <CheckSquare className="h-4 w-4 text-blue-500" />
                       ) : (
                         <Square className="h-4 w-4" />
@@ -495,7 +594,7 @@ export function FindingsView({
       {/* Evidence & Remediation Drawer */}
       <AppleDrawer
         open={!!selected}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedId(null)}
         title={selected?.title ?? ""}
         subtitle={selected?.target}
       >
@@ -513,7 +612,7 @@ export function FindingsView({
             {selected.file_location && (
               <div className="apple-card rounded-xl p-3 flex items-center gap-2 font-mono text-[12px]">
                 <FileCode2 className="h-4 w-4 text-blue-500 shrink-0" />
-                <span>{selected.file_location}</span>
+                <span className="media-sensitive">{selected.file_location}</span>
               </div>
             )}
 
@@ -532,28 +631,20 @@ export function FindingsView({
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
                 Evidências ({evidences.length})
               </h4>
-              {evidences.length === 0 ? (
+              {formattedEvidences.length === 0 ? (
                 <p className="text-neutral-500">Nenhuma evidência bruta anexada.</p>
               ) : (
                 <div className="space-y-2.5">
-                  {evidences.map((ev) => {
-                    let formatted = ev.payload_json;
-                    try {
-                      formatted = JSON.stringify(JSON.parse(ev.payload_json), null, 2);
-                    } catch {
-                      // keep raw
-                    }
-                    return (
-                      <div key={ev.id} className="apple-card rounded-xl p-3.5">
-                        <div className="font-medium text-neutral-800 dark:text-neutral-200 mb-1.5">
-                          {ev.summary}
-                        </div>
-                        <pre className="text-[11px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-pre-wrap break-all leading-relaxed bg-black/[0.03] dark:bg-white/[0.04] p-2.5 rounded-lg">
-                          {formatted}
-                        </pre>
+                  {formattedEvidences.map((ev) => (
+                    <div key={ev.id} className="apple-card rounded-xl p-3.5">
+                      <div className="font-medium text-neutral-800 dark:text-neutral-200 mb-1.5">
+                        {ev.summary}
                       </div>
-                    );
-                  })}
+                      <pre className="media-sensitive text-[11px] font-mono text-neutral-600 dark:text-neutral-300 whitespace-pre-wrap break-all leading-relaxed bg-black/[0.03] dark:bg-white/[0.04] p-2.5 rounded-lg">
+                        {ev.formatted}
+                      </pre>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

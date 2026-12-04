@@ -17,58 +17,70 @@ impl Database {
         let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
         let dir = base.join("troia");
         std::fs::create_dir_all(&dir).ok();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
         dir.join("troia.db")
     }
 
     pub fn open(path: &PathBuf) -> Result<Self> {
         let conn = Connection::open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if path.exists() {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
-        conn.execute_batch(include_str!("../migrations/001_init.sql"))?;
-        // Safe migration for auth_config column on existing databases
-        let _ = conn.execute(
-            "ALTER TABLE assets ADD COLUMN auth_config TEXT NOT NULL DEFAULT '{}'",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE assets ADD COLUMN tech_stack TEXT NOT NULL DEFAULT '[]'",
-            [],
-        );
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-            [],
-        )?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS discovered_routes (
-                id TEXT PRIMARY KEY,
-                scan_id TEXT NOT NULL,
-                asset_id TEXT NOT NULL,
-                url TEXT NOT NULL,
-                source TEXT NOT NULL,
-                status_code INTEGER NOT NULL DEFAULT 0,
-                content_type TEXT NOT NULL DEFAULT '',
-                response_shape TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL
-            )",
-            [],
-        )?;
-        conn.execute(
-            "DELETE FROM discovered_routes WHERE asset_id NOT IN (SELECT id FROM assets)",
-            [],
-        )?;
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS saved_reports (
-                id TEXT PRIMARY KEY,
-                asset_id TEXT,
-                asset_name TEXT NOT NULL,
-                title TEXT NOT NULL,
-                format TEXT NOT NULL,
-                content TEXT NOT NULL,
-                findings_count INTEGER NOT NULL DEFAULT 0,
-                routes_count INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL
-            )",
-            [],
-        )?;
+
+        let user_version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if user_version < 1 {
+            conn.execute_batch(include_str!("../migrations/001_init.sql"))?;
+            let _ = conn.execute(
+                "ALTER TABLE assets ADD COLUMN auth_config TEXT NOT NULL DEFAULT '{}'",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE assets ADD COLUMN tech_stack TEXT NOT NULL DEFAULT '[]'",
+                [],
+            );
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE IF NOT EXISTS discovered_routes (
+                    id TEXT PRIMARY KEY,
+                    scan_id TEXT NOT NULL,
+                    asset_id TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    status_code INTEGER NOT NULL DEFAULT 0,
+                    content_type TEXT NOT NULL DEFAULT '',
+                    response_shape TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                 );
+                 CREATE TABLE IF NOT EXISTS saved_reports (
+                    id TEXT PRIMARY KEY,
+                    asset_id TEXT,
+                    asset_name TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    format TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    findings_count INTEGER NOT NULL DEFAULT 0,
+                    routes_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL
+                 );
+                 CREATE UNIQUE INDEX IF NOT EXISTS idx_findings_asset_fp ON findings(asset_id, fingerprint);
+                 CREATE INDEX IF NOT EXISTS idx_findings_sev_status ON findings(severity, status, created_at);
+                 CREATE INDEX IF NOT EXISTS idx_evidence_finding_id ON evidence(finding_id);
+                 CREATE INDEX IF NOT EXISTS idx_routes_asset_id ON discovered_routes(asset_id);
+                 CREATE INDEX IF NOT EXISTS idx_notifications_finding_read ON notifications(finding_id, read);
+                 DELETE FROM discovered_routes WHERE asset_id NOT IN (SELECT id FROM assets);
+                 PRAGMA user_version = 1;",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -186,12 +198,17 @@ impl Database {
             bind_values.push(st.to_string());
         }
         if let Some(q) = search.filter(|s| !s.trim().is_empty()) {
+            let escaped = q
+                .trim()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
             let idx = bind_values.len() + 1;
             sql.push_str(&format!(
-                " AND (f.title LIKE ?{0} OR f.description LIKE ?{0} OR f.target LIKE ?{0})",
+                " AND (f.title LIKE ?{0} ESCAPE '\\' OR f.description LIKE ?{0} ESCAPE '\\' OR f.target LIKE ?{0} ESCAPE '\\')",
                 idx
             ));
-            bind_values.push(format!("%{}%", q.trim()));
+            bind_values.push(format!("%{}%", escaped));
         }
 
         sql.push_str(
@@ -233,11 +250,24 @@ impl Database {
     }
 
     pub fn update_finding_status(&self, id: &str, status: &str) -> Result<()> {
+        let _ = self.update_finding_status_checked(id, status)?;
+        Ok(())
+    }
+
+    pub fn update_finding_status_checked(&self, id: &str, status: &str) -> Result<usize> {
+        if !matches!(
+            status,
+            "pending" | "confirmed" | "fixed" | "false_positive" | "accepted_risk" | "ignored"
+        ) {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "Status inválido: {}",
+                status
+            )));
+        }
         self.conn.execute(
             "UPDATE findings SET status = ?1 WHERE id = ?2",
             params![status, id],
-        )?;
-        Ok(())
+        )
     }
 
     pub fn get_finding(&self, id: &str) -> Result<Finding> {
@@ -321,34 +351,27 @@ impl Database {
     }
 
     pub fn get_dashboard_stats(&self) -> Result<DashboardStats> {
-        let total_findings: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM findings", [], |r| r.get(0))?;
-        let pending: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM findings WHERE status = 'pending'",
-            [],
-            |r| r.get(0),
-        )?;
-        let critical: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM findings WHERE severity = 'critical'",
-            [],
-            |r| r.get(0),
-        )?;
-        let high: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM findings WHERE severity = 'high'",
-            [],
-            |r| r.get(0),
-        )?;
-        let medium: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM findings WHERE severity = 'medium'",
-            [],
-            |r| r.get(0),
-        )?;
-        let low: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM findings WHERE severity = 'low'",
-            [],
-            |r| r.get(0),
-        )?;
+        let (total_findings, pending, critical, high, medium, low): (i64, i64, i64, i64, i64, i64) =
+            self.conn.query_row(
+                "SELECT COUNT(*),
+                    COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN severity = 'high' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN severity = 'medium' THEN 1 ELSE 0 END), 0),
+                    COALESCE(SUM(CASE WHEN severity = 'low' THEN 1 ELSE 0 END), 0)
+             FROM findings",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )?;
         let assets_count: i64 = self
             .conn
             .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))?;
@@ -409,24 +432,25 @@ impl Database {
     }
 
     pub fn clear_asset_results(&self, asset_id: &str) -> Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM notifications WHERE finding_id IN (SELECT id FROM findings WHERE asset_id = ?1)",
             params![asset_id],
         )?;
-        self.conn.execute(
+        tx.execute(
             "DELETE FROM findings WHERE asset_id = ?1",
             params![asset_id],
         )?;
-        self.conn
-            .execute("DELETE FROM scans WHERE asset_id = ?1", params![asset_id])?;
-        self.conn.execute(
+        tx.execute("DELETE FROM scans WHERE asset_id = ?1", params![asset_id])?;
+        tx.execute(
             "DELETE FROM discovered_routes WHERE asset_id = ?1",
             params![asset_id],
         )?;
-        self.conn.execute(
+        tx.execute(
             "UPDATE assets SET tech_stack = '[]' WHERE id = ?1",
             params![asset_id],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -480,8 +504,8 @@ impl Database {
         asset_id: &str,
         f: &DiscoveredFinding,
     ) -> Result<String> {
-        let existing_id: Option<String> = self
-            .conn
+        let tx = self.conn.unchecked_transaction()?;
+        let existing_id: Option<String> = tx
             .query_row(
                 "SELECT id FROM findings WHERE asset_id = ?1 AND fingerprint = ?2 LIMIT 1",
                 params![asset_id, f.fingerprint],
@@ -490,7 +514,7 @@ impl Database {
             .ok();
 
         let finding_id = if let Some(id) = existing_id {
-            self.conn.execute(
+            tx.execute(
                 "UPDATE findings SET scan_id = ?1, title = ?2, description = ?3, severity = ?4,
                         evidence_count = ?5, status = CASE WHEN status = 'fixed' THEN 'pending' ELSE status END
                  WHERE id = ?6",
@@ -503,12 +527,11 @@ impl Database {
                     id
                 ],
             )?;
-            self.conn
-                .execute("DELETE FROM evidence WHERE finding_id = ?1", params![id])?;
+            tx.execute("DELETE FROM evidence WHERE finding_id = ?1", params![id])?;
             id
         } else {
             let id = Uuid::new_v4().to_string();
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO findings (id, scan_id, asset_id, title, description, category, severity,
                                        status, tool, target, file_location, remediation,
                                        evidence_count, fingerprint, created_at)
@@ -534,7 +557,7 @@ impl Database {
         };
 
         for ev in &f.evidences {
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO evidence (id, finding_id, kind, summary, payload_json, masked, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
@@ -549,6 +572,7 @@ impl Database {
             )?;
         }
 
+        tx.commit()?;
         Ok(finding_id)
     }
 
@@ -601,12 +625,13 @@ impl Database {
         asset_id: &str,
         routes: &[RouteRecord],
     ) -> Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM discovered_routes WHERE asset_id = ?1",
             params![asset_id],
         )?;
         for r in routes {
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO discovered_routes (id, scan_id, asset_id, url, source, status_code, content_type, response_shape, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
@@ -622,6 +647,7 @@ impl Database {
                 ],
             )?;
         }
+        tx.commit()?;
         Ok(())
     }
 

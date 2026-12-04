@@ -99,6 +99,12 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
   const activeAssetId =
     assets.find((a) => a.id === selectedAssetId)?.id ?? assets[0]?.id ?? "";
 
+  const handleSelectAsset = (nextId: string) => {
+    setSelectedAssetId(nextId);
+    setResults([]);
+    setShowIframeUrl(null);
+  };
+
   const runVector = async (vectorId: string) => {
     if (!activeAssetId) {
       notify({
@@ -166,7 +172,8 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
           </label>
           <AppleSelect
             value={activeAssetId}
-            onChange={setSelectedAssetId}
+            onChange={handleSelectAsset}
+            disabled={runningVector !== null}
             className="w-full"
             placeholder="Selecione um asset..."
             options={assets.map((a) => ({
@@ -309,7 +316,15 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                           : "Testar prévia visual em Iframe (PoC local)"}
                       </button>
 
-                      {showIframeUrl === r.target_url && (
+                      {showIframeUrl === r.target_url &&
+                        (() => {
+                          try {
+                            const parsed = new URL(r.target_url);
+                            return parsed.protocol === "http:" || parsed.protocol === "https:";
+                          } catch {
+                            return false;
+                          }
+                        })() && (
                         <div className="rounded-2xl border-2 border-dashed border-rose-500/50 overflow-hidden bg-white">
                           <div className="px-3 py-1.5 bg-rose-500 text-white text-[11px] font-semibold flex items-center justify-between">
                             <span>
@@ -320,6 +335,8 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                           <iframe
                             title="Clickjacking Preview"
                             src={r.target_url}
+                            sandbox=""
+                            referrerPolicy="no-referrer"
                             className="w-full h-72 bg-white"
                           />
                         </div>
