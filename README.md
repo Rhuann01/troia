@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🛡️ Troia — AppSec Studio
+<img src="src-tauri/icons/icon.png" alt="Troia Logo" width="88" />
+
+# Troia — AppSec Studio
 
 **Automated Application Security Studio for Linux, powered by Rust, Tauri v2, React 19, and MCP.**
 
