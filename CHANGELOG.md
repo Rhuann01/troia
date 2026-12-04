@@ -9,11 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [0.1.1] - 2026-12-04
+
 ### Added
+- Bilingual UI support (`pt-BR` and `en`) with `localStorage` persistence (`troia:lang`) and an Apple-style language selector in **Settings & MCP**.
 - Open-source governance files: `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `ROADMAP.md`, and `CHANGELOG.md`.
 - Technical documentation in `docs/ARCHITECTURE.md` and `docs/MCP.md`.
-- GitHub issue templates (Bug Report, Feature Request, Security Check Idea) and Pull Request template.
-- GitHub Actions CI workflow (`.github/workflows/ci.yml`) running Rust workspace tests, Clippy, TypeScript type-check, and Vite production build.
+- GitHub issue templates (Bug Report, Feature Request, Security Check Idea), Pull Request template, and Sponsors funding config (`.github/FUNDING.yml`).
+- GitHub Actions CI & Release workflows (`.github/workflows/ci.yml`, `.github/workflows/release.yml`).
+- Expanded unit tests in `troia-core` covering `auditors/mod.rs`, `headers.rs`, `bundles.rs`, and `database.rs` (26 workspace tests total).
+
+### Fixed
+- Resolved all `cargo clippy` warnings in `troia-core` (`db.rs`, `reports.rs`, `scanners.rs`) and enforced `-D warnings` and `cargo fmt --check` in CI.
 
 ---
 
