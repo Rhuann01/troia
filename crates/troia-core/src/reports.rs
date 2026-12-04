@@ -11,15 +11,31 @@ pub fn generate_markdown_report_with_routes(
     findings: &[Finding],
     routes: &[RouteRecord],
 ) -> String {
+    generate_markdown_report_full(stats, findings, routes, &[])
+}
+
+pub fn generate_markdown_report_full(
+    stats: &DashboardStats,
+    findings: &[Finding],
+    routes: &[RouteRecord],
+    stacks: &[String],
+) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
+    let stack_line = if stacks.is_empty() {
+        String::new()
+    } else {
+        format!("**Stack & Ambiente Detectado:** {}  \n", stacks.join(" • "))
+    };
     let mut out = format!(
         "# Troia — Relatório Padronizado de Segurança\n\n\
          **Gerado em:** {}  \n\
+         {}\
          **Resumo Executivo:**\n\n\
          | Total | Critical | High | Medium | Low | Rotas Mapeadas |\n\
          | :---: | :---: | :---: | :---: | :---: | :---: |\n\
          | {} | {} | {} | {} | {} | {} |\n\n---\n\n",
         now,
+        stack_line,
         stats.total_findings,
         stats.critical,
         stats.high,
@@ -85,7 +101,26 @@ pub fn generate_html_report_with_routes(
     findings: &[Finding],
     routes: &[RouteRecord],
 ) -> String {
+    generate_html_report_full(stats, findings, routes, &[])
+}
+
+pub fn generate_html_report_full(
+    stats: &DashboardStats,
+    findings: &[Finding],
+    routes: &[RouteRecord],
+    stacks: &[String],
+) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
+    let stack_pills = if stacks.is_empty() {
+        String::new()
+    } else {
+        let items = stacks
+            .iter()
+            .map(|s| format!("<span class='pill'>{}</span>", escape_html(s)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        format!("<div style='margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap'>{}</div>", items)
+    };
 
     let mut routes_html = String::new();
     if !routes.is_empty() {
@@ -205,6 +240,7 @@ pub fn generate_html_report_with_routes(
            {}\
            <h1>TROIA — AppSec Studio</h1>\
            <div class='sub'>Relatório Padronizado de Segurança • Gerado em {} • Ctrl+P para salvar como PDF</div>\
+           {}\
          </div>\
          <div class='stats'>\
            <div class='stat'><div class='k'>Total</div><div class='v'>{}</div></div>\
@@ -220,6 +256,7 @@ pub fn generate_html_report_with_routes(
          </div></body></html>",
         logo_svg,
         now,
+        stack_pills,
         stats.total_findings,
         stats.critical,
         stats.high,

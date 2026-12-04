@@ -1,5 +1,6 @@
-use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use super::{build_http_client, is_url_in_whitelist, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
 use crate::models::{Asset, RouteRecord};
+use reqwest::Method;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -371,6 +372,13 @@ pub async fn audit_runtime_api_auth(
 
     let (sess_a, sess_b) = resolve_sessions(&client, base, asset).await;
 
+    if let Some(tok) = sess_a.bearer.as_deref() {
+        findings.extend(audit_jwt_token(tok, &format!("{} (User A JWT)", base)));
+    }
+    if let Some(tok) = sess_b.bearer.as_deref() {
+        findings.extend(audit_jwt_token(tok, &format!("{} (User B JWT)", base)));
+    }
+
     // 2. IDOR / BOLA test if User B session + sample_resource_id are configured
     if let Some(sample_id) = asset
         .auth_config
@@ -485,6 +493,214 @@ fn summarize_response_shape(content_type: &str, body: &str) -> String {
     format!("text ({} bytes)", body.len())
 }
 
+/// Classifies a discovered route into `"auth"`, `"admin"`, `"api"`, `"data"`, `"static"`, or `"page"`.
+pub fn classify_route(url: &str, content_type: &str) -> &'static str {
+    let lower_url = url.to_lowercase();
+    let path_only = lower_url.split(['?', '#']).next().unwrap_or(&lower_url);
+    let lower_ct = content_type.to_lowercase();
+
+    const STATIC_EXTS: &[&str] = &[
+        ".js", ".css", ".png", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".otf", ".jpg",
+        ".jpeg", ".gif", ".webp", ".avif", ".map",
+    ];
+    if STATIC_EXTS.iter().any(|ext| path_only.ends_with(ext))
+        || lower_ct.starts_with("font/")
+        || lower_ct.starts_with("image/")
+        || lower_ct.contains("javascript")
+        || lower_ct.contains("text/css")
+    {
+        return "static";
+    }
+
+    if ["login", "auth", "session", "token", "oauth"]
+        .iter()
+        .any(|kw| path_only.contains(kw))
+    {
+        return "auth";
+    }
+
+    if ["admin", "dashboard", "internal"]
+        .iter()
+        .any(|kw| path_only.contains(kw))
+    {
+        return "admin";
+    }
+
+    if ["/api/", "/v1/", "/v2/", "/rest/", "/graphql"]
+        .iter()
+        .any(|kw| path_only.contains(kw))
+        || lower_ct.contains("json")
+    {
+        return "api";
+    }
+
+    if ["/orders", "/users", "/profile", "/checkout"]
+        .iter()
+        .any(|kw| path_only.contains(kw))
+    {
+        return "data";
+    }
+
+    "page"
+}
+
+fn route_probe_priority(class: &str) -> u8 {
+    match class {
+        "auth" | "admin" | "api" | "data" => 0,
+        "page" => 1,
+        _ => 2,
+    }
+}
+
+fn is_public_api_path(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    let path_only = lower.split(['?', '#']).next().unwrap_or(&lower);
+    ["/health", "/status", "/public", "/login", "/auth/", "/oauth"]
+        .iter()
+        .any(|p| path_only.contains(p))
+}
+
+fn decode_base64url(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn collect_sensitive_jwt_keys(val: &Value, out: &mut Vec<String>) {
+    if let Some(obj) = val.as_object() {
+        for (k, v) in obj {
+            let kl = k.to_lowercase();
+            if kl.contains("password") || kl.contains("secret") || kl.contains("private_key") {
+                out.push(k.clone());
+            }
+            collect_sensitive_jwt_keys(v, out);
+        }
+    } else if let Some(arr) = val.as_array() {
+        for item in arr {
+            collect_sensitive_jwt_keys(item, out);
+        }
+    }
+}
+
+/// Decodes a JWT header/payload and audits for `alg == "none"`, missing `exp`, or sensitive claims.
+pub fn audit_jwt_token(token: &str, target: &str) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let parts: Vec<&str> = token.trim().split('.').collect();
+    if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() {
+        return findings;
+    }
+
+    let Some(header_bytes) = decode_base64url(parts[0]) else {
+        return findings;
+    };
+    let Some(payload_bytes) = decode_base64url(parts[1]) else {
+        return findings;
+    };
+    let Ok(header) = serde_json::from_slice::<Value>(&header_bytes) else {
+        return findings;
+    };
+    let Ok(payload) = serde_json::from_slice::<Value>(&payload_bytes) else {
+        return findings;
+    };
+    if !header.is_object() || !payload.is_object() {
+        return findings;
+    }
+
+    if let Some(alg) = header.get("alg").and_then(|v| v.as_str()) {
+        if alg.eq_ignore_ascii_case("none") {
+            findings.push(DiscoveredFinding {
+                title: "JWT Uses Insecure 'none' Algorithm".into(),
+                description: format!(
+                    "O token JWT em '{}' declara alg='none' no header, permitindo forjar tokens sem assinatura válida.",
+                    target
+                ),
+                category: "API & Auth".into(),
+                severity: "critical".into(),
+                tool: "troia-api".into(),
+                target: target.to_string(),
+                file_location: None,
+                remediation: Some("Rejeite alg='none' no verificador JWT e exija algoritmos assimétricos (RS256/EdDSA) ou HS256 forte.".into()),
+                fingerprint: make_fingerprint(&["jwt-alg-none", target]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "jwt_audit".into(),
+                    summary: "JWT header contém alg='none'".into(),
+                    payload_json: json!({ "alg": alg, "target": target }).to_string(),
+                    masked: true,
+                }],
+            });
+        }
+    }
+
+    if payload.get("exp").is_none() || payload.get("exp").map(|v| v.is_null()).unwrap_or(true) {
+        findings.push(DiscoveredFinding {
+            title: "JWT Missing Expiration (exp) Claim".into(),
+            description: format!(
+                "O token JWT em '{}' não possui a claim 'exp', tornando sessões/tokens válidos indefinidamente se vazarem.",
+                target
+            ),
+            category: "API & Auth".into(),
+            severity: "medium".into(),
+            tool: "troia-api".into(),
+            target: target.to_string(),
+            file_location: None,
+            remediation: Some("Defina expiração curta ('exp') em todos os JWTs emitidos.".into()),
+            fingerprint: make_fingerprint(&["jwt-no-exp", target]),
+            evidences: vec![DiscoveredEvidence {
+                kind: "jwt_audit".into(),
+                summary: "Claim 'exp' ausente no payload JWT".into(),
+                payload_json: json!({ "target": target, "missing_claim": "exp" }).to_string(),
+                masked: true,
+            }],
+        });
+    }
+
+    let mut sensitive_keys = Vec::new();
+    collect_sensitive_jwt_keys(&payload, &mut sensitive_keys);
+    if !sensitive_keys.is_empty() {
+        findings.push(DiscoveredFinding {
+            title: "JWT Payload Exposes Sensitive Claim(s)".into(),
+            description: format!(
+                "O payload JWT em '{}' contém claims sensíveis ({}). JWTs são apenas codificados em Base64URL e legíveis pelo cliente.",
+                target,
+                sensitive_keys.join(", ")
+            ),
+            category: "API & Auth".into(),
+            severity: "high".into(),
+            tool: "troia-api".into(),
+            target: target.to_string(),
+            file_location: None,
+            remediation: Some("Remova segredos, senhas e chaves privadas do payload JWT; armazene apenas identificadores não sensíveis.".into()),
+            fingerprint: make_fingerprint(&["jwt-sensitive-claims", target]),
+            evidences: vec![DiscoveredEvidence {
+                kind: "jwt_audit".into(),
+                summary: format!("Claims sensíveis detectadas: {}", sensitive_keys.join(", ")),
+                payload_json: json!({ "target": target, "claims": sensitive_keys }).to_string(),
+                masked: true,
+            }],
+        });
+    }
+
+    findings
+}
+
 pub async fn probe_discovered_routes_and_graphql(
     base_url: &str,
     asset: &Asset,
@@ -496,7 +712,8 @@ pub async fn probe_discovered_routes_and_graphql(
     let client = build_http_client();
     let base = base_url.trim_end_matches('/');
 
-    for (raw, source) in raw_urls.iter().take(40) {
+    let mut candidates: Vec<(u8, String, String)> = Vec::new();
+    for (raw, source) in raw_urls {
         let full_url = if raw.starts_with("http://") || raw.starts_with("https://") {
             raw.clone()
         } else {
@@ -505,18 +722,13 @@ pub async fn probe_discovered_routes_and_graphql(
         if !seen.insert(full_url.clone()) {
             continue;
         }
-        // Skip static assets
-        let lower = full_url.to_lowercase();
-        if lower.ends_with(".png")
-            || lower.ends_with(".jpg")
-            || lower.ends_with(".svg")
-            || lower.ends_with(".css")
-            || lower.ends_with(".woff2")
-            || lower.ends_with(".ico")
-        {
-            continue;
-        }
+        let prio = route_probe_priority(classify_route(&full_url, ""));
+        candidates.push((prio, full_url, source.clone()));
+    }
+    candidates.sort_by_key(|(prio, _, _)| *prio);
 
+    for (_, full_url, source) in candidates.into_iter().take(40) {
+        let lower = full_url.to_lowercase();
         if let Ok(resp) = client.get(&full_url).send().await {
             let status = resp.status().as_u16() as i64;
             let ct = resp
@@ -529,7 +741,9 @@ pub async fn probe_discovered_routes_and_graphql(
                 .unwrap_or("")
                 .to_string();
             let body = resp.text().await.unwrap_or_default();
-            let shape = summarize_response_shape(&ct, &body);
+            let raw_shape = summarize_response_shape(&ct, &body);
+            let route_class = classify_route(&full_url, &ct);
+            let shape = format!("[{}] {}", route_class, raw_shape);
 
             records.push(RouteRecord {
                 id: String::new(),
@@ -545,11 +759,9 @@ pub async fn probe_discovered_routes_and_graphql(
 
             // Flag sensitive-looking API/admin routes returning 200 JSON without auth
             if status == 200
-                && shape.starts_with("JSON")
+                && raw_shape.starts_with("JSON")
                 && (lower.contains("/api/") || lower.contains("/admin") || lower.contains("/users") || lower.contains("/orders"))
-                && !lower.contains("/health")
-                && !lower.contains("/status")
-                && !lower.contains("/public")
+                && !is_public_api_path(&full_url)
             {
                 findings.push(DiscoveredFinding {
                     title: format!("Unauthenticated Endpoint Exposed ({})", source),
@@ -621,4 +833,309 @@ pub async fn probe_discovered_routes_and_graphql(
     }
 
     (findings, records)
+}
+
+#[derive(Debug, Clone)]
+struct HarApiRequest {
+    method: String,
+    url: String,
+    body: Option<String>,
+    content_type: Option<String>,
+}
+
+fn extract_har_requests(har_json: &str, asset: &Asset) -> Vec<HarApiRequest> {
+    let Ok(root) = serde_json::from_str::<Value>(har_json) else {
+        return Vec::new();
+    };
+    let Some(entries) = root.pointer("/log/entries").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut seen = HashSet::new();
+    let mut requests = Vec::new();
+
+    for entry in entries {
+        let Some(method_raw) = entry.pointer("/request/method").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let method = method_raw.trim().to_uppercase();
+        if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+            continue;
+        }
+        let Some(url) = entry.pointer("/request/url").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if !is_url_in_whitelist(url, asset) {
+            continue;
+        }
+
+        let resp_mime = entry
+            .pointer("/response/content/mimeType")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let rclass = classify_route(url, resp_mime);
+        if rclass == "static" {
+            continue;
+        }
+        if rclass == "page" && method == "GET" && !resp_mime.to_lowercase().contains("json") {
+            continue;
+        }
+
+        if !seen.insert((method.clone(), url.to_string())) {
+            continue;
+        }
+
+        let body = entry
+            .pointer("/request/postData/text")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let content_type = entry
+            .pointer("/request/postData/mimeType")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        requests.push(HarApiRequest {
+            method,
+            url: url.to_string(),
+            body,
+            content_type,
+        });
+
+        if requests.len() >= 25 {
+            break;
+        }
+    }
+
+    requests
+}
+
+/// Parses a DevTools `.har` JSON (`log.entries[]`), extracts up to 25 unique whitelisted API requests,
+/// and replays them without auth and with User B's session (if configured) to detect unauth access and IDOR.
+pub async fn replay_har_entries(
+    har_json: &str,
+    asset: &Asset,
+) -> (Vec<DiscoveredFinding>, Vec<RouteRecord>) {
+    let mut findings = Vec::new();
+    let mut records = Vec::new();
+    let requests = extract_har_requests(har_json, asset);
+    if requests.is_empty() {
+        return (findings, records);
+    }
+
+    let client = build_http_client();
+    let base_for_auth = asset
+        .local_url
+        .as_deref()
+        .or(asset.prod_url.as_deref())
+        .map(|u| u.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| {
+            reqwest::Url::parse(&requests[0].url)
+                .ok()
+                .and_then(|u| Some(format!("{}://{}", u.scheme(), u.host_str()?)))
+                .unwrap_or_default()
+        });
+    let (_, sess_b) = if base_for_auth.is_empty() {
+        (ResolvedSession::default(), ResolvedSession::default())
+    } else {
+        resolve_sessions(&client, &base_for_auth, asset).await
+    };
+    let has_user_b = sess_b.bearer.is_some() || sess_b.cookie.is_some();
+
+    for req_item in requests {
+        let Ok(method) = Method::from_bytes(req_item.method.as_bytes()) else {
+            continue;
+        };
+
+        let build_req = || {
+            let mut rb = client.request(method.clone(), &req_item.url);
+            if let Some(ct) = &req_item.content_type {
+                rb = rb.header("Content-Type", ct.as_str());
+            }
+            if let Some(b) = &req_item.body {
+                rb = rb.body(b.clone());
+            }
+            rb
+        };
+
+        // 1. Replay without auth headers
+        if let Ok(resp) = build_req().send().await {
+            let status = resp.status().as_u16() as i64;
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let body = resp.text().await.unwrap_or_default();
+            let raw_shape = summarize_response_shape(&ct, &body);
+            let rclass = classify_route(&req_item.url, &ct);
+            let shape = format!("[{}] {}", rclass, raw_shape);
+
+            records.push(RouteRecord {
+                id: String::new(),
+                scan_id: String::new(),
+                asset_id: asset.id.clone(),
+                url: req_item.url.clone(),
+                source: "har-replay".into(),
+                status_code: status,
+                content_type: ct.clone(),
+                response_shape: shape.clone(),
+                created_at: String::new(),
+            });
+
+            if status == 200 && raw_shape.starts_with("JSON") && !is_public_api_path(&req_item.url) {
+                findings.push(DiscoveredFinding {
+                    title: format!(
+                        "Unauthenticated API Replay Returned 200 JSON ({} {})",
+                        req_item.method, req_item.url
+                    ),
+                    description: format!(
+                        "A requisição '{} {}' extraída do arquivo .har respondeu HTTP 200 JSON sem cabeçalhos de autenticação.",
+                        req_item.method, req_item.url
+                    ),
+                    category: "API & Auth".into(),
+                    severity: "high".into(),
+                    tool: "troia-api".into(),
+                    target: req_item.url.clone(),
+                    file_location: None,
+                    remediation: Some("Exija autenticação válida no backend antes de retornar dados JSON nesta rota.".into()),
+                    fingerprint: make_fingerprint(&["har-unauth", &req_item.method, &req_item.url]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "har_replay".into(),
+                        summary: format!("{} sem auth -> HTTP 200 • {}", req_item.method, shape),
+                        payload_json: json!({
+                            "method": req_item.method,
+                            "url": req_item.url,
+                            "status": status,
+                            "response_shape": shape
+                        })
+                        .to_string(),
+                        masked: true,
+                    }],
+                });
+            }
+        }
+
+        // 2. Replay with User B session (IDOR check)
+        if has_user_b && !is_public_api_path(&req_item.url) {
+            if let Ok(resp_b) = apply_session(build_req(), &sess_b).send().await {
+                let status_b = resp_b.status().as_u16() as i64;
+                if status_b == 200 {
+                    let ct_b = resp_b
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .split(';')
+                        .next()
+                        .unwrap_or("")
+                        .to_string();
+                    let body_b = resp_b.text().await.unwrap_or_default();
+                    let raw_shape_b = summarize_response_shape(&ct_b, &body_b);
+                    if raw_shape_b.starts_with("JSON") {
+                        findings.push(DiscoveredFinding {
+                            title: format!(
+                                "Potential IDOR via HAR Replay ({} {})",
+                                req_item.method, req_item.url
+                            ),
+                            description: format!(
+                                "A requisição '{} {}' capturada no .har respondeu HTTP 200 JSON ao ser reexecutada com a sessão do Usuário B.",
+                                req_item.method, req_item.url
+                            ),
+                            category: "API & Auth".into(),
+                            severity: "critical".into(),
+                            tool: "troia-api".into(),
+                            target: req_item.url.clone(),
+                            file_location: None,
+                            remediation: Some("Valide ownership/autorização do recurso no backend para impedir acesso cruzado entre usuários (IDOR/BOLA).".into()),
+                            fingerprint: make_fingerprint(&["har-idor", &req_item.method, &req_item.url]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "har_idor_replay".into(),
+                                summary: format!("Usuário B recebeu HTTP 200 • {}", raw_shape_b),
+                                payload_json: json!({
+                                    "method": req_item.method,
+                                    "url": req_item.url,
+                                    "status": status_b,
+                                    "response_shape": raw_shape_b
+                                })
+                                .to_string(),
+                                masked: true,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    (findings, records)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::AssetAuthConfig;
+
+    #[test]
+    fn test_classify_route() {
+        assert_eq!(classify_route("https://app.test/login", "text/html"), "auth");
+        assert_eq!(classify_route("https://app.test/api/auth/session", "application/json"), "auth");
+        assert_eq!(classify_route("https://app.test/admin/users", "text/html"), "admin");
+        assert_eq!(classify_route("https://app.test/api/v1/items", "application/json"), "api");
+        assert_eq!(classify_route("https://app.test/orders/42", ""), "data");
+        assert_eq!(classify_route("https://app.test/static/admin.js?v=1", "application/javascript"), "static");
+        assert_eq!(classify_route("https://app.test/fonts/inter.woff2", "font/woff2"), "static");
+        assert_eq!(classify_route("https://app.test/about", "text/html"), "page");
+    }
+
+    #[test]
+    fn test_audit_jwt_token_flags_issues() {
+        // header: {"alg":"none","typ":"JWT"} -> eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0
+        // payload: {"sub":"123","password":"leak"} -> eyJzdWIiOiIxMjMiLCJwYXNzd29yZCI6ImxlYWsifQ
+        let tok = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMjMiLCJwYXNzd29yZCI6ImxlYWsifQ.";
+        let findings = audit_jwt_token(tok, "https://app.test");
+        assert_eq!(findings.len(), 3);
+        assert!(findings.iter().any(|f| f.severity == "critical" && f.title.contains("none")));
+        assert!(findings.iter().any(|f| f.severity == "medium" && f.title.contains("exp")));
+        assert!(findings.iter().any(|f| f.severity == "high" && f.title.contains("Sensitive")));
+    }
+
+    #[test]
+    fn test_extract_har_requests_respects_whitelist_and_cap() {
+        let mut entries = Vec::new();
+        for i in 0..30 {
+            entries.push(json!({
+                "request": { "method": "GET", "url": format!("https://allowed.test/api/item/{}", i) },
+                "response": { "content": { "mimeType": "application/json" } }
+            }));
+        }
+        entries.push(json!({
+            "request": { "method": "GET", "url": "https://evil.test/api/steal" },
+            "response": { "content": { "mimeType": "application/json" } }
+        }));
+        entries.push(json!({
+            "request": { "method": "GET", "url": "https://allowed.test/app.js" },
+            "response": { "content": { "mimeType": "application/javascript" } }
+        }));
+
+        let har = json!({ "log": { "entries": entries } }).to_string();
+        let asset = Asset {
+            id: "a1".into(),
+            name: "test".into(),
+            local_path: None,
+            local_url: None,
+            prod_url: None,
+            whitelist: vec!["allowed.test".into()],
+            scan_profile: "passive_prod".into(),
+            auth_config: AssetAuthConfig::default(),
+            tech_stack: vec![],
+            created_at: String::new(),
+        };
+        let reqs = extract_har_requests(&har, &asset);
+        assert_eq!(reqs.len(), 25);
+        assert!(reqs.iter().all(|r| r.url.contains("allowed.test/api/item/")));
+    }
 }

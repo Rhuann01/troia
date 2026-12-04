@@ -1,5 +1,53 @@
 use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use reqwest::Url;
 use serde_json::json;
+
+fn normalize_origin(base_url: &str) -> String {
+    if let Ok(parsed) = Url::parse(base_url) {
+        if let Some(host) = parsed.host_str() {
+            return match parsed.port() {
+                Some(port) => format!("{}://{}:{}", parsed.scheme(), host, port),
+                None => format!("{}://{}", parsed.scheme(), host),
+            };
+        }
+    }
+    base_url.trim_end_matches('/').to_string()
+}
+
+fn is_valid_env_response(content_type: &str, body: &str) -> bool {
+    let ct_lower = content_type.to_lowercase();
+    if ct_lower.contains("text/html") || ct_lower.contains("application/xhtml") {
+        return false;
+    }
+
+    let body_lower = body.to_lowercase();
+    let trimmed_lower = body_lower.trim_start();
+    if trimmed_lower.starts_with("<!doctype")
+        || trimmed_lower.starts_with("<html")
+        || body_lower.contains("<script")
+        || body_lower.contains("</")
+    {
+        return false;
+    }
+
+    body.lines().any(|raw_line| {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return false;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            return false;
+        };
+        let key = key.trim();
+        let val = val.trim();
+        !key.is_empty()
+            && !val.is_empty()
+            && key.bytes().any(|b| b.is_ascii_uppercase())
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    })
+}
 
 pub async fn audit_headers_and_exposed_files(
     base_url: &str,
@@ -142,15 +190,31 @@ pub async fn audit_headers_and_exposed_files(
         ]
     };
 
+    let origin_base = normalize_origin(base_url);
+
     for (path, title, sev, marker) in paths {
-        let url = format!("{}{}", base, path);
+        let url = format!("{}{}", origin_base, path);
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
+                let content_type = resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
                 if let Ok(body) = resp.text().await {
-                    let matched = marker
-                        .split('|')
-                        .any(|m| !m.is_empty() && body.contains(m));
-                    if matched && !body.trim_start().starts_with("<!doctype") && !body.trim_start().starts_with("<html") {
+                    let is_exposed = if *path == "/.env" {
+                        is_valid_env_response(&content_type, &body)
+                    } else {
+                        let matched = marker
+                            .split('|')
+                            .any(|m| !m.is_empty() && body.contains(m));
+                        let trimmed_lower = body.trim_start().to_lowercase();
+                        matched
+                            && !trimmed_lower.starts_with("<!doctype")
+                            && !trimmed_lower.starts_with("<html")
+                    };
+                    if is_exposed {
                         findings.push(DiscoveredFinding {
                             title: (*title).into(),
                             description: format!(

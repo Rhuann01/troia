@@ -205,13 +205,48 @@ pub fn parse_nmap_open_ports(raw: &str, host: &str) -> Vec<DiscoveredFinding> {
     if open_ports.is_empty() {
         return Vec::new();
     }
-    vec![DiscoveredFinding {
-        title: format!("Open Network Ports Detected ({} ports on {})", open_ports.len(), host),
-        description: format!(
+
+    let only_cf_edge_ports = open_ports.iter().all(|line| {
+        line.split('/')
+            .next()
+            .and_then(|p| p.trim().parse::<u16>().ok())
+            .is_some_and(|port| matches!(port, 80 | 443 | 8080 | 8443))
+    });
+    let is_cloudflare_proxy = host.ends_with(".trycloudflare.com")
+        || host.contains("cloudflare")
+        || only_cf_edge_ports;
+
+    let title = if is_cloudflare_proxy {
+        format!(
+            "Open Network Ports Detected ({} ports on {} - Possible Cloudflare Edge Proxy)",
+            open_ports.len(),
+            host
+        )
+    } else {
+        format!(
+            "Open Network Ports Detected ({} ports on {})",
+            open_ports.len(),
+            host
+        )
+    };
+
+    let description = if is_cloudflare_proxy {
+        format!(
+            "Nmap detectou portas TCP abertas em '{}': {}. Nota: estas portas podem refletir o Cloudflare Edge Proxy (80/443/8080/8443) em vez das portas diretas do servidor de origem.",
+            host,
+            open_ports.join(" | ")
+        )
+    } else {
+        format!(
             "Nmap detectou portas TCP abertas em '{}': {}",
             host,
             open_ports.join(" | ")
-        ),
+        )
+    };
+
+    vec![DiscoveredFinding {
+        title,
+        description,
         category: "Recon & Network".into(),
         severity: "info".into(),
         tool: "nmap".into(),
@@ -222,7 +257,12 @@ pub fn parse_nmap_open_ports(raw: &str, host: &str) -> Vec<DiscoveredFinding> {
         evidences: vec![DiscoveredEvidence {
             kind: "nmap".into(),
             summary: format!("{} porta(s) aberta(s)", open_ports.len()),
-            payload_json: json!({ "host": host, "ports": open_ports }).to_string(),
+            payload_json: json!({
+                "host": host,
+                "ports": open_ports,
+                "possible_cloudflare_edge_proxy": is_cloudflare_proxy
+            })
+            .to_string(),
             masked: false,
         }],
     }]

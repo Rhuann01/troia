@@ -30,6 +30,7 @@ export interface Asset {
   whitelist: string[];
   scan_profile: "passive_prod" | "active_local" | string;
   auth_config?: AssetAuthConfig;
+  tech_stack?: string[];
   created_at: string;
 }
 
@@ -121,6 +122,9 @@ export interface ScanRunSummary {
   findings_count: number;
   critical_count: number;
   high_count: number;
+  routes_count?: number;
+  top_findings?: string[];
+  tech_stack?: string[];
 }
 
 export interface McpInfo {

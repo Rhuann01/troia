@@ -167,6 +167,46 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
         }
     }
 
+    // Check React Server Components Flight payload (self.__next_f.push) for sensitive field leaks
+    let rsc_keys = ["password_hash", "service_role", "private_key", "secret_key", "cpf"];
+    let mut rsc_leaked = Vec::new();
+    let mut rsc_search = html.as_str();
+    while let Some(pos) = rsc_search.find("self.__next_f.push") {
+        let after = &rsc_search[pos..];
+        let end = after.find("</script>").unwrap_or_else(|| after.len().min(24000));
+        let lower = after[..end].to_lowercase();
+        for key in rsc_keys {
+            if lower.contains(key) && !rsc_leaked.contains(&key) {
+                rsc_leaked.push(key);
+            }
+        }
+        let step = end.max("self.__next_f.push".len()).min(after.len());
+        rsc_search = &after[step..];
+    }
+    if !rsc_leaked.is_empty() {
+        findings.push(DiscoveredFinding {
+            title: format!("Sensitive Fields Leaked in RSC Flight Payload ({})", rsc_leaked.join(", ")),
+            description: format!(
+                "O HTML inicial em '{}' expõe campos sensíveis ({}) dentro do payload React Server Components (self.__next_f.push).",
+                base_url,
+                rsc_leaked.join(", ")
+            ),
+            category: "Secrets & Frontend".into(),
+            severity: "high".into(),
+            tool: "troia-bundles".into(),
+            target: base_url.into(),
+            file_location: None,
+            remediation: Some("Filtre/serialize apenas campos públicos antes de passar props de Server Components para Client Components.".into()),
+            fingerprint: make_fingerprint(&["rsc-flight-leak", base_url]),
+            evidences: vec![DiscoveredEvidence {
+                kind: "html_rsc".into(),
+                summary: format!("Campos encontrados em self.__next_f.push: {}", rsc_leaked.join(", ")),
+                payload_json: json!({ "url": base_url, "fields": rsc_leaked }).to_string(),
+                masked: true,
+            }],
+        });
+    }
+
     // Extract script src="..." and link href="...js" (modulepreload)
     let mut script_urls = HashSet::new();
     let mut rest = html.as_str();
@@ -332,39 +372,44 @@ pub fn audit_local_frontend_files(local_path: &str) -> Vec<DiscoveredFinding> {
         return findings;
     }
 
-    // Check .env files for NEXT_PUBLIC_ dangerous prefixes
+    // Check .env files for dangerous public client env prefixes
+    let public_prefixes = ["NEXT_PUBLIC_", "VITE_", "EXPO_PUBLIC_", "NUXT_PUBLIC_"];
     for env_name in [".env", ".env.local", ".env.production"] {
         let p = root.join(env_name);
         if let Ok(content) = std::fs::read_to_string(&p) {
             for (idx, line) in content.lines().enumerate() {
-                let upper = line.to_uppercase();
-                if upper.starts_with("NEXT_PUBLIC_")
-                    && (upper.contains("SERVICE_ROLE")
+                let upper = line.trim_start().to_uppercase();
+                if let Some(prefix) = public_prefixes.iter().find(|pref| upper.starts_with(*pref)) {
+                    if upper.contains("SERVICE_ROLE")
                         || upper.contains("SECRET")
                         || upper.contains("DATABASE_URL")
-                        || upper.contains("PRIVATE_KEY"))
-                {
-                    let key_name = line.split('=').next().unwrap_or(line).trim();
-                    findings.push(DiscoveredFinding {
-                        title: format!("Dangerous Client Env Prefix: {}", key_name),
-                        description: format!(
-                            "A variável '{}' usa prefixo NEXT_PUBLIC_, fazendo o bundler expor esse segredo no navegador.",
-                            key_name
-                        ),
-                        category: "Secrets & Frontend".into(),
-                        severity: "critical".into(),
-                        tool: "troia-bundles".into(),
-                        target: env_name.into(),
-                        file_location: Some(format!("{}:{}", p.display(), idx + 1)),
-                        remediation: Some("Remova o prefixo NEXT_PUBLIC_ e acesse essa variável apenas em Server Actions / API Routes.".into()),
-                        fingerprint: make_fingerprint(&["next-public-secret", &p.to_string_lossy(), key_name]),
-                        evidences: vec![DiscoveredEvidence {
-                            kind: "env_file".into(),
-                            summary: format!("Variável {} em {}", key_name, env_name),
-                            payload_json: json!({ "file": p.display().to_string(), "line": idx + 1, "variable": key_name }).to_string(),
-                            masked: true,
-                        }],
-                    });
+                        || upper.contains("PRIVATE_KEY")
+                    {
+                        let key_name = line.split('=').next().unwrap_or(line).trim();
+                        findings.push(DiscoveredFinding {
+                            title: format!("Dangerous Client Env Prefix: {}", key_name),
+                            description: format!(
+                                "A variável '{}' usa prefixo '{}', fazendo o bundler expor esse segredo no navegador.",
+                                key_name, prefix
+                            ),
+                            category: "Secrets & Frontend".into(),
+                            severity: "critical".into(),
+                            tool: "troia-bundles".into(),
+                            target: env_name.into(),
+                            file_location: Some(format!("{}:{}", p.display(), idx + 1)),
+                            remediation: Some(format!(
+                                "Remova o prefixo '{}' e acesse essa variável apenas no backend (Server Actions / API Routes).",
+                                prefix
+                            )),
+                            fingerprint: make_fingerprint(&["public-env-secret", &p.to_string_lossy(), key_name]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "env_file".into(),
+                                summary: format!("Variável {} em {}", key_name, env_name),
+                                payload_json: json!({ "file": p.display().to_string(), "line": idx + 1, "variable": key_name }).to_string(),
+                                masked: true,
+                            }],
+                        });
+                    }
                 }
             }
         }

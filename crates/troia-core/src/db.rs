@@ -29,6 +29,10 @@ impl Database {
             "ALTER TABLE assets ADD COLUMN auth_config TEXT NOT NULL DEFAULT '{}'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE assets ADD COLUMN tech_stack TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         conn.execute(
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             [],
@@ -52,7 +56,7 @@ impl Database {
 
     pub fn list_assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, created_at
+            "SELECT id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, tech_stack, created_at
              FROM assets ORDER BY created_at DESC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -61,6 +65,8 @@ impl Database {
             let auth_json: String = row.get(7)?;
             let auth_config: AssetAuthConfig =
                 serde_json::from_str(&auth_json).unwrap_or_default();
+            let stack_json: String = row.get(8)?;
+            let tech_stack: Vec<String> = serde_json::from_str(&stack_json).unwrap_or_default();
             Ok(Asset {
                 id: row.get(0)?,
                 name: row.get(1)?,
@@ -70,7 +76,8 @@ impl Database {
                 whitelist,
                 scan_profile: row.get(6)?,
                 auth_config,
-                created_at: row.get(8)?,
+                tech_stack,
+                created_at: row.get(9)?,
             })
         })?;
         rows.collect()
@@ -86,13 +93,14 @@ impl Database {
             whitelist: input.whitelist,
             scan_profile: input.scan_profile,
             auth_config: input.auth_config,
+            tech_stack: Vec::new(),
             created_at: Utc::now().to_rfc3339(),
         };
         let wl_json = serde_json::to_string(&asset.whitelist).unwrap_or_else(|_| "[]".into());
         let auth_json = serde_json::to_string(&asset.auth_config).unwrap_or_else(|_| "{}".into());
         self.conn.execute(
-            "INSERT INTO assets (id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO assets (id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, tech_stack, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '[]', ?9)",
             params![
                 asset.id,
                 asset.name,
@@ -343,7 +351,7 @@ impl Database {
 
     pub fn get_asset(&self, id: &str) -> Result<Asset> {
         self.conn.query_row(
-            "SELECT id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, created_at
+            "SELECT id, name, local_path, local_url, prod_url, whitelist, scan_profile, auth_config, tech_stack, created_at
              FROM assets WHERE id = ?1",
             params![id],
             |row| {
@@ -352,6 +360,8 @@ impl Database {
                 let auth_json: String = row.get(7)?;
                 let auth_config: AssetAuthConfig =
                     serde_json::from_str(&auth_json).unwrap_or_default();
+                let stack_json: String = row.get(8)?;
+                let tech_stack: Vec<String> = serde_json::from_str(&stack_json).unwrap_or_default();
                 Ok(Asset {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -361,10 +371,34 @@ impl Database {
                     whitelist,
                     scan_profile: row.get(6)?,
                     auth_config,
-                    created_at: row.get(8)?,
+                    tech_stack,
+                    created_at: row.get(9)?,
                 })
             },
         )
+    }
+
+    pub fn update_asset_tech_stack(&self, asset_id: &str, stack: &[String]) -> Result<()> {
+        let json = serde_json::to_string(stack).unwrap_or_else(|_| "[]".into());
+        self.conn.execute(
+            "UPDATE assets SET tech_stack = ?1 WHERE id = ?2",
+            params![json, asset_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_asset_results(&self, asset_id: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM notifications WHERE finding_id IN (SELECT id FROM findings WHERE asset_id = ?1)",
+            params![asset_id],
+        )?;
+        self.conn.execute("DELETE FROM findings WHERE asset_id = ?1", params![asset_id])?;
+        self.conn.execute("DELETE FROM scans WHERE asset_id = ?1", params![asset_id])?;
+        self.conn.execute(
+            "DELETE FROM discovered_routes WHERE asset_id = ?1",
+            params![asset_id],
+        )?;
+        Ok(())
     }
 
     pub fn create_scan(&self, asset_id: &str, profile: &str, modules: &[String]) -> Result<String> {

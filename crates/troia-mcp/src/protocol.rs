@@ -1,8 +1,13 @@
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use troia_core::auditors::api_auth::replay_har_entries;
 use troia_core::db::Database;
-use troia_core::orchestrator::{persist_scan_results, run_native_audit_for_asset};
-use troia_core::reports::{generate_html_report, generate_markdown_report, generate_sarif_report};
+use troia_core::orchestrator::{
+    persist_scan_results, persist_scan_results_with_routes, run_native_audit_for_asset,
+};
+use troia_core::reports::{
+    generate_html_report_full, generate_markdown_report_full, generate_sarif_report,
+};
 
 fn tool_definitions() -> Value {
     json!([
@@ -74,12 +79,43 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "troia_export_report",
-            "description": "Gera um relatório de segurança dos achados do Troia nos formatos markdown, html ou sarif.",
+            "description": "Gera um relatório de segurança padronizado do Troia (com logo, stack, rotas descobertas e achados) em markdown, html ou sarif.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "format": { "type": "string", "enum": ["markdown", "html", "sarif"] }
                 }
+            }
+        },
+        {
+            "name": "troia_get_routes",
+            "description": "Lista todas as rotas/endpoints descobertos nos scans (com classificação auth/admin/api/static, status HTTP e formato de retorno).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "troia_clear_asset_results",
+            "description": "Limpa apenas os resultados de testes (findings, scans, rotas e notificações) de um asset, preservando o cadastro e credenciais de teste.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "asset_id": { "type": "string" }
+                },
+                "required": ["asset_id"]
+            }
+        },
+        {
+            "name": "troia_import_har",
+            "description": "Importa um arquivo .har (exportado do DevTools) para fazer replay autenticado/não-autenticado das rotas reais em busca de exposição e IDOR.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "asset_id": { "type": "string" },
+                    "har_path": { "type": "string" }
+                },
+                "required": ["asset_id", "har_path"]
             }
         }
     ])
@@ -213,16 +249,63 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
         }
         "troia_export_report" => {
             let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown");
-            match (db.get_dashboard_stats(), db.list_findings(None, None, None)) {
-                (Ok(stats), Ok(findings)) => {
+            match (
+                db.get_dashboard_stats(),
+                db.list_findings(None, None, None),
+                db.list_discovered_routes(),
+                db.list_assets(),
+            ) {
+                (Ok(stats), Ok(findings), Ok(routes), Ok(assets)) => {
+                    let stacks: Vec<String> = assets.into_iter().flat_map(|a| a.tech_stack).collect();
                     let content = match fmt {
-                        "html" => generate_html_report(&stats, &findings),
+                        "html" => generate_html_report_full(&stats, &findings, &routes, &stacks),
                         "sarif" => generate_sarif_report(&findings),
-                        _ => generate_markdown_report(&stats, &findings),
+                        _ => generate_markdown_report_full(&stats, &findings, &routes, &stacks),
                     };
                     ok_text(json!({ "format": fmt, "content": content }))
                 }
-                (Err(e), _) | (_, Err(e)) => err_text(&e.to_string()),
+                (Err(e), _, _, _) | (_, Err(e), _, _) | (_, _, Err(e), _) | (_, _, _, Err(e)) => {
+                    err_text(&e.to_string())
+                }
+            }
+        }
+        "troia_get_routes" => match db.list_discovered_routes() {
+            Ok(routes) => ok_text(json!({ "count": routes.len(), "routes": routes })),
+            Err(e) => err_text(&e.to_string()),
+        },
+        "troia_clear_asset_results" => {
+            let Some(asset_id) = args.get("asset_id").and_then(|v| v.as_str()) else {
+                return err_text("asset_id é obrigatório");
+            };
+            match db.clear_asset_results(asset_id) {
+                Ok(()) => ok_text(json!({ "cleared": true, "asset_id": asset_id })),
+                Err(e) => err_text(&e.to_string()),
+            }
+        }
+        "troia_import_har" => {
+            let Some(asset_id) = args.get("asset_id").and_then(|v| v.as_str()) else {
+                return err_text("asset_id é obrigatório");
+            };
+            let Some(har_path) = args.get("har_path").and_then(|v| v.as_str()) else {
+                return err_text("har_path é obrigatório");
+            };
+            let asset = match db.get_asset(asset_id) {
+                Ok(a) => a,
+                Err(e) => return err_text(&e.to_string()),
+            };
+            let har_json = match std::fs::read_to_string(har_path) {
+                Ok(c) => c,
+                Err(e) => return err_text(&format!("Erro ao ler HAR: {}", e)),
+            };
+            drop(db);
+            let (findings, routes) = replay_har_entries(&har_json, &asset).await;
+            let db2 = match Database::open(db_path) {
+                Ok(d) => d,
+                Err(e) => return err_text(&e.to_string()),
+            };
+            match persist_scan_results_with_routes(&db2, &asset, "har_replay", &findings, &routes) {
+                Ok(summary) => ok_text(json!(summary)),
+                Err(e) => err_text(&e.to_string()),
             }
         }
         _ => err_text(&format!("Tool desconhecida: {}", name)),
@@ -294,7 +377,7 @@ mod tests {
         let list_req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let list_resp = handle_json_rpc(&tmp_db, &list_req).await.unwrap();
         let tools = list_resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 10);
 
         let call_req = json!({
             "jsonrpc": "2.0",

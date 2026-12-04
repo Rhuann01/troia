@@ -92,6 +92,7 @@ async fn test_runtime_idor_and_unauthenticated_api() {
             sample_resource_id: Some("order_123".into()),
             ..Default::default()
         },
+        tech_stack: vec![],
         created_at: "".into(),
     };
 
@@ -164,6 +165,7 @@ async fn test_password_auto_login_and_idor() {
             sample_resource_id: Some("ord_9".into()),
             ..Default::default()
         },
+        tech_stack: vec![],
         created_at: "".into(),
     };
 

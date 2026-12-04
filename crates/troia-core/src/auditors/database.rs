@@ -64,7 +64,57 @@ pub async fn audit_supabase_exposure(
     let client = build_http_client();
     let base = supabase_url.trim_end_matches('/');
 
-    // 1. Fetch PostgREST OpenAPI schema to list exposed tables
+    // 1. Probe Storage buckets (/storage/v1/bucket) for public listability
+    let bucket_url = format!("{}/storage/v1/bucket", base);
+    if let Ok(b_resp) = client
+        .get(&bucket_url)
+        .header("apikey", anon_key)
+        .header("Authorization", format!("Bearer {}", anon_key))
+        .send()
+        .await
+    {
+        if b_resp.status().is_success() {
+            if let Ok(buckets) = b_resp.json::<Vec<Value>>().await {
+                if !buckets.is_empty() {
+                    let bucket_names: Vec<String> = buckets
+                        .iter()
+                        .filter_map(|b| {
+                            b.get("name")
+                                .or_else(|| b.get("id"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                        })
+                        .collect();
+                    let has_public_bucket = buckets
+                        .iter()
+                        .any(|b| b.get("public").and_then(|v| v.as_bool()) == Some(true));
+                    findings.push(DiscoveredFinding {
+                        title: format!("Supabase Storage Buckets Publicly Listable ({})", buckets.len()),
+                        description: format!(
+                            "O endpoint '/storage/v1/bucket' respondeu com {} bucket(s) usando apenas a anon_key: {}.",
+                            buckets.len(),
+                            if bucket_names.is_empty() { "desconhecido".to_string() } else { bucket_names.join(", ") }
+                        ),
+                        category: "Database & RLS".into(),
+                        severity: if has_public_bucket { "high" } else { "medium" }.into(),
+                        tool: "troia-db".into(),
+                        target: bucket_url.clone(),
+                        file_location: None,
+                        remediation: Some("Restrinja políticas de storage.buckets e storage.objects para usuários autenticados (auth.uid()) quando os buckets não forem intencionalmente públicos.".into()),
+                        fingerprint: make_fingerprint(&["supabase-storage-buckets", base]),
+                        evidences: vec![DiscoveredEvidence {
+                            kind: "database_exposure".into(),
+                            summary: format!("{} bucket(s) listáveis via anon_key", buckets.len()),
+                            payload_json: json!({ "url": bucket_url, "buckets": bucket_names, "has_public_bucket": has_public_bucket }).to_string(),
+                            masked: false,
+                        }],
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Fetch PostgREST OpenAPI schema to list exposed tables & RPC functions
     let schema_url = format!("{}/rest/v1/", base);
     let Ok(resp) = client
         .get(&schema_url)
@@ -87,6 +137,36 @@ pub async fn audit_supabase_exposure(
     let Some(paths) = spec.get("paths").and_then(|p| p.as_object()) else {
         return findings;
     };
+
+    let rpc_funcs: Vec<String> = paths
+        .keys()
+        .filter_map(|k| k.strip_prefix("/rpc/").map(|s| s.to_string()))
+        .collect();
+    if !rpc_funcs.is_empty() {
+        let preview: Vec<&str> = rpc_funcs.iter().take(20).map(|s| s.as_str()).collect();
+        findings.push(DiscoveredFinding {
+            title: format!("Supabase RPC Functions Exposed in OpenAPI ({})", rpc_funcs.len()),
+            description: format!(
+                "O schema PostgREST em '{}' expõe {} função(ões) RPC para a role anon: {}.",
+                schema_url,
+                rpc_funcs.len(),
+                preview.join(", ")
+            ),
+            category: "Database & RLS".into(),
+            severity: "medium".into(),
+            tool: "troia-db".into(),
+            target: format!("{}/rest/v1/rpc/", base),
+            file_location: None,
+            remediation: Some("Revogue permissão de execução para anon ('REVOKE EXECUTE ON FUNCTION ... FROM anon') nas funções RPC que não devem ser públicas e valide auth.uid() dentro delas.".into()),
+            fingerprint: make_fingerprint(&["supabase-rpc", base]),
+            evidences: vec![DiscoveredEvidence {
+                kind: "database_exposure".into(),
+                summary: format!("{} função(ões) RPC expostas", rpc_funcs.len()),
+                payload_json: json!({ "schema_url": schema_url, "rpc_functions": rpc_funcs }).to_string(),
+                masked: false,
+            }],
+        });
+    }
 
     for path_key in paths.keys().take(15) {
         if path_key == "/" || path_key.starts_with("/rpc/") {
@@ -294,6 +374,33 @@ pub fn audit_local_sql_migrations(local_path: &str) -> Vec<DiscoveredFinding> {
                             evidences: vec![DiscoveredEvidence {
                                 kind: "sql_migration".into(),
                                 summary: "SECURITY DEFINER sem SET search_path".into(),
+                                payload_json: json!({ "file": p.display().to_string() }).to_string(),
+                                masked: false,
+                            }],
+                        });
+                    }
+                    if upper.contains("CREATE POLICY")
+                        && (upper.contains("USING (TRUE)")
+                            || upper.contains("USING(TRUE)")
+                            || upper.contains("WITH CHECK (TRUE)")
+                            || upper.contains("WITH CHECK(TRUE)"))
+                    {
+                        findings.push(DiscoveredFinding {
+                            title: "Permissive RLS Policy (USING (true) / WITH CHECK (true))".into(),
+                            description: format!(
+                                "A migration '{}' define uma política RLS permissiva com USING (true) ou WITH CHECK (true), permitindo acesso irrestrito aos registros.",
+                                p.display()
+                            ),
+                            category: "Database & RLS".into(),
+                            severity: "medium".into(),
+                            tool: "troia-db".into(),
+                            target: p.display().to_string(),
+                            file_location: Some(p.display().to_string()),
+                            remediation: Some("Substitua USING (true) / WITH CHECK (true) por expressões restritivas baseadas em auth.uid() ou roles específicas.".into()),
+                            fingerprint: make_fingerprint(&["permissive-rls", &p.to_string_lossy()]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "sql_migration".into(),
+                                summary: "CREATE POLICY com USING (true) ou WITH CHECK (true)".into(),
                                 payload_json: json!({ "file": p.display().to_string() }).to_string(),
                                 masked: false,
                             }],

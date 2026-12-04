@@ -233,13 +233,29 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                   {isBusy ? statusLabel || "Processando..." : "Última execução concluída"}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="apple-pressable shrink-0 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
-              >
-                Ver logs
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {scanningAssetIds.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      for (const id of scanningAssetIds) {
+                        api.cancelScan(id);
+                      }
+                      appendLog("[Scan] Solicitação de cancelamento enviada...");
+                    }}
+                    className="apple-pressable text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+                  >
+                    Cancelar
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className="apple-pressable text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Ver logs
+                </button>
+              </div>
             </div>
 
             {isBusy && (

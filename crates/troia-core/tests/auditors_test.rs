@@ -83,6 +83,7 @@ fn test_whitelist_guardrail() {
         whitelist: vec!["meuapp.com".into(), "localhost".into()],
         scan_profile: "passive_prod".into(),
         auth_config: Default::default(),
+        tech_stack: vec![],
         created_at: "".into(),
     };
     assert!(is_url_in_whitelist("https://api.meuapp.com/v1", &asset));

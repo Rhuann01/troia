@@ -57,6 +57,21 @@ export const api = {
     return invoke("delete_asset", { id });
   },
 
+  async clearAssetResults(assetId: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("clear_asset_results", { assetId });
+  },
+
+  async cancelScan(assetId: string): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("cancel_scan", { assetId });
+  },
+
+  async importHar(assetId: string, harJson: string): Promise<ScanRunSummary> {
+    if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
+    return invoke<ScanRunSummary>("import_har", { assetId, harJson });
+  },
+
   async listFindings(params?: {
     severity?: string;
     status?: string;

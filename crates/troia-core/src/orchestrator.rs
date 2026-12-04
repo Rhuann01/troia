@@ -1,14 +1,19 @@
-use crate::auditors::{api_auth, bundles, database, headers, is_url_in_whitelist, DiscoveredFinding};
+use crate::auditors::{
+    api_auth, bundles, database, fingerprint, headers, is_url_in_whitelist, supply_chain,
+    DiscoveredFinding,
+};
 use crate::db::Database;
 use crate::models::{Asset, RouteRecord, ScanRunSummary};
 use crate::scanners;
 use crate::TroiaError;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub async fn run_native_audit_for_asset(
     asset: &Asset,
     profile_override: Option<&str>,
 ) -> Result<Vec<DiscoveredFinding>, TroiaError> {
-    let (findings, _) = run_audit_with_progress(asset, profile_override, false, |_, _| {}).await?;
+    let (findings, _, _) =
+        run_audit_with_progress(asset, profile_override, false, None, |_, _| {}).await?;
     Ok(findings)
 }
 
@@ -17,17 +22,28 @@ pub async fn run_audit_for_asset(
     profile_override: Option<&str>,
     include_external: bool,
 ) -> Result<Vec<DiscoveredFinding>, TroiaError> {
-    let (findings, _) =
-        run_audit_with_progress(asset, profile_override, include_external, |_, _| {}).await?;
+    let (findings, _, _) =
+        run_audit_with_progress(asset, profile_override, include_external, None, |_, _| {})
+            .await?;
     Ok(findings)
+}
+
+fn check_cancelled(cancel_flag: Option<&AtomicBool>) -> Result<(), TroiaError> {
+    if let Some(flag) = cancel_flag {
+        if flag.load(Ordering::Relaxed) {
+            return Err(TroiaError::Validation("Scan cancelado pelo usuário.".into()));
+        }
+    }
+    Ok(())
 }
 
 pub async fn run_audit_with_progress<F>(
     asset: &Asset,
     profile_override: Option<&str>,
     include_external: bool,
+    cancel_flag: Option<&AtomicBool>,
     mut on_progress: F,
-) -> Result<(Vec<DiscoveredFinding>, Vec<RouteRecord>), TroiaError>
+) -> Result<(Vec<DiscoveredFinding>, Vec<RouteRecord>, Vec<String>), TroiaError>
 where
     F: FnMut(u8, &str),
 {
@@ -52,10 +68,12 @@ where
     let mut chained_urls: Vec<(String, String)> = Vec::new();
 
     if let Some(url) = target_url {
+        check_cancelled(cancel_flag)?;
         on_progress(12, &format!("Auditando Headers, CORS e arquivos expostos em {}...", url));
         all_findings.extend(headers::audit_headers_and_exposed_files(url, profile).await);
 
-        on_progress(26, "Varrendo HTML (__NEXT_DATA__), bundles .js e Source Maps...");
+        check_cancelled(cancel_flag)?;
+        on_progress(24, "Varrendo HTML (__NEXT_DATA__/RSC), bundles .js e Source Maps...");
         let bundle_res = bundles::audit_web_bundles(url).await;
         js_text = bundle_res.collected_js_text;
         for p in bundle_res.extracted_api_paths {
@@ -64,10 +82,12 @@ where
         all_findings.extend(bundle_res.findings);
     }
 
+    check_cancelled(cancel_flag)?;
     let mut discovered_routes = Vec::new();
     if let Some(lp) = asset.local_path.as_deref() {
-        on_progress(40, &format!("Analisando código local, Server Actions e rotas em {}...", lp));
+        on_progress(38, &format!("Analisando código local, CI/CD e rotas em {}...", lp));
         all_findings.extend(bundles::audit_local_frontend_files(lp));
+        all_findings.extend(supply_chain::audit_local_supply_chain(lp));
         let (api_code_findings, routes) = api_auth::audit_local_api_and_actions(lp);
         for r in &routes {
             chained_urls.push((r.api_path.clone(), "local-code".into()));
@@ -76,8 +96,14 @@ where
         discovered_routes = routes;
     }
 
+    check_cancelled(cancel_flag)?;
+    on_progress(48, "Detectando Stack, Servidor e Sistema Operacional...");
+    let tech_stack =
+        fingerprint::detect_tech_stack(target_url, &js_text, asset.local_path.as_deref()).await;
+
     if include_external {
-        on_progress(55, "Executando Recon & Scanners Linux (Katana, Feroxbuster, Subfinder, Checkov, Nuclei, Nmap)...");
+        check_cancelled(cancel_flag)?;
+        on_progress(58, "Executando Recon & Scanners Linux (Katana, Feroxbuster, Subfinder, Checkov, Nuclei, Nmap)...");
         let ext = scanners::run_external_scanners(asset, target_url, profile).await;
         all_findings.extend(ext.findings);
         chained_urls.extend(ext.discovered_urls);
@@ -85,21 +111,25 @@ where
 
     let mut route_records = Vec::new();
     if let Some(url) = target_url {
-        on_progress(72, &format!("Encadeando {} rota(s) descoberta(s) para testes sem login, GraphQL e IDOR...", chained_urls.len()));
+        check_cancelled(cancel_flag)?;
+        on_progress(74, &format!("Encadeando {} rota(s) para testes sem login, GraphQL, JWT e IDOR...", chained_urls.len()));
         let (chain_findings, recs) =
             api_auth::probe_discovered_routes_and_graphql(url, asset, &chained_urls).await;
         all_findings.extend(chain_findings);
         route_records = recs;
 
+        check_cancelled(cancel_flag)?;
         all_findings.extend(api_auth::audit_runtime_api_auth(url, asset, &discovered_routes).await);
     }
 
-    on_progress(88, "Auditando bancos de dados (Supabase, Firebase, portas TCP)...");
+    check_cancelled(cancel_flag)?;
+    on_progress(88, "Auditando bancos de dados (Supabase RLS/RPC/Storage, Firebase, portas TCP)...");
     let db_findings =
         database::audit_databases_from_context(target_url, &js_text, asset.local_path.as_deref())
             .await;
     all_findings.extend(db_findings);
 
+    check_cancelled(cancel_flag)?;
     on_progress(
         100,
         &format!(
@@ -108,7 +138,7 @@ where
             route_records.len()
         ),
     );
-    Ok((all_findings, route_records))
+    Ok((all_findings, route_records, tech_stack))
 }
 
 pub fn persist_scan_results(
@@ -117,7 +147,7 @@ pub fn persist_scan_results(
     profile: &str,
     findings: &[DiscoveredFinding],
 ) -> Result<ScanRunSummary, TroiaError> {
-    persist_scan_results_with_routes(db, asset, profile, findings, &[])
+    persist_scan_results_full(db, asset, profile, findings, &[], &[])
 }
 
 pub fn persist_scan_results_with_routes(
@@ -127,11 +157,23 @@ pub fn persist_scan_results_with_routes(
     findings: &[DiscoveredFinding],
     routes: &[RouteRecord],
 ) -> Result<ScanRunSummary, TroiaError> {
+    persist_scan_results_full(db, asset, profile, findings, routes, &[])
+}
+
+pub fn persist_scan_results_full(
+    db: &Database,
+    asset: &Asset,
+    profile: &str,
+    findings: &[DiscoveredFinding],
+    routes: &[RouteRecord],
+    tech_stack: &[String],
+) -> Result<ScanRunSummary, TroiaError> {
     let modules = vec![
         "troia-db".to_string(),
         "troia-bundles".to_string(),
         "troia-api".to_string(),
         "troia-headers".to_string(),
+        "troia-fingerprint".to_string(),
     ];
     let scan_id = db.create_scan(&asset.id, profile, &modules)?;
 
@@ -166,6 +208,10 @@ pub fn persist_scan_results_with_routes(
         db.save_discovered_routes(&scan_id, &asset.id, routes)?;
     }
 
+    if !tech_stack.is_empty() {
+        db.update_asset_tech_stack(&asset.id, tech_stack)?;
+    }
+
     db.complete_scan(&scan_id, "completed", findings.len() as i64)?;
 
     if critical_count == 0 && !findings.is_empty() {
@@ -185,5 +231,6 @@ pub fn persist_scan_results_with_routes(
         high_count,
         routes_count: routes.len(),
         top_findings,
+        tech_stack: tech_stack.to_vec(),
     })
 }

@@ -38,6 +38,8 @@ pub struct Asset {
     pub whitelist: Vec<String>,
     pub scan_profile: String,
     pub auth_config: AssetAuthConfig,
+    #[serde(default)]
+    pub tech_stack: Vec<String>,
     pub created_at: String,
 }
 
@@ -142,6 +144,8 @@ pub struct ScanRunSummary {
     pub routes_count: usize,
     #[serde(default)]
     pub top_findings: Vec<String>,
+    #[serde(default)]
+    pub tech_stack: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

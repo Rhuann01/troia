@@ -121,12 +121,13 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
                 bin_dir_str
             )
         }
-        "nuclei" | "subfinder" | "naabu" | "httpx" | "katana" => {
+        "nuclei" | "subfinder" | "naabu" | "httpx" | "katana" | "dnsx" => {
             let repo = match tool_id {
                 "nuclei" => "projectdiscovery/nuclei",
                 "subfinder" => "projectdiscovery/subfinder",
                 "naabu" => "projectdiscovery/naabu",
                 "httpx" => "projectdiscovery/httpx",
+                "dnsx" => "projectdiscovery/dnsx",
                 _ => "projectdiscovery/katana",
             };
             format!(
@@ -135,6 +136,27 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
                 repo, tool_id, bin_dir_str, bin_dir_str, tool_id
             )
         }
+        "trufflehog" => format!(
+            "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/trufflesecurity/trufflehog/releases/latest | awk -F/ '{{print $NF}}') && \
+             VER=${{TAG#v}} && \
+             curl -sSfL \"https://github.com/trufflesecurity/trufflehog/releases/download/${{TAG}}/trufflehog_${{VER}}_linux_amd64.tar.gz\" | tar -xz -C '{}' trufflehog && chmod +x '{}/trufflehog'",
+            bin_dir_str, bin_dir_str
+        ),
+        "testssl.sh" | "testssl" => {
+            let install_dir = dirs::data_local_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("troia")
+                .join("testssl");
+            let install_dir_str = install_dir.display().to_string();
+            format!(
+                "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/drwetter/testssl.sh/releases/latest | awk -F/ '{{print $NF}}') && \
+                 rm -rf '{}' && mkdir -p '{}' && \
+                 curl -sSfL \"https://github.com/drwetter/testssl.sh/archive/refs/tags/${{TAG}}.tar.gz\" | tar -xz --strip-components=1 -C '{}' && \
+                 chmod +x '{}/testssl.sh' && ln -sf '{}/testssl.sh' '{}/testssl.sh'",
+                install_dir_str, install_dir_str, install_dir_str, install_dir_str, install_dir_str, bin_dir_str
+            )
+        }
+        "mitmdump" => "if command -v uv >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/uv\" ]; then UV=$(command -v uv || echo \"$HOME/.local/bin/uv\"); \"$UV\" tool install mitmproxy; elif command -v pipx >/dev/null 2>&1; then pipx install mitmproxy; else python3 -m pip install --user --upgrade mitmproxy; fi".to_string(),
         "feroxbuster" => format!(
             "curl -sSfL https://raw.githubusercontent.com/epi052/feroxbuster/main/install-nix.sh | bash -s '{}'",
             bin_dir_str
@@ -200,18 +222,22 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
     ];
 
     let external = [
-        ("nmap", "Nmap", "Recon & Network", "Mapeamento de portas, serviços e scripts NSE."),
-        ("naabu", "Naabu", "Recon & Network", "Descoberta ultrarrápida de portas TCP."),
-        ("subfinder", "Subfinder", "Recon & Network", "Enumeração de subdomínios esquecidos."),
-        ("httpx", "HTTPx", "Recon & Network", "Probe HTTP e detecção de stack tecnológica."),
-        ("feroxbuster", "Feroxbuster", "Recon & Network", "Busca de diretórios e backups ocultos."),
-        ("katana", "Katana", "Web & DAST", "Crawler rápido para mapear rotas e formulários."),
-        ("nuclei", "Nuclei", "Web & DAST", "Testes baseados em templates (CVEs, XSS, SQLi, misconfigs)."),
-        ("semgrep", "Semgrep", "Code & SAST", "Análise estática multi-linguagem no código-fonte."),
-        ("gitleaks", "Gitleaks", "Secrets & Frontend", "Detecção de credenciais no código e histórico Git."),
-        ("trivy", "Trivy", "Supply Chain & Infra", "CVEs em dependências, containers e IaC."),
-        ("checkov", "Checkov", "Supply Chain & Infra", "Auditoria de Dockerfiles, Compose e Terraform."),
-        ("promptfoo", "Promptfoo", "AI / LLM Security", "Testes de Prompt Injection, RAG leaks e OWASP LLM Top 10."),
+        ("nmap", "Nmap", "Recon & Network", "Scan rápido de portas abertas (-F --open) no host alvo."),
+        ("naabu", "Naabu", "Recon & Network", "Descoberta rápida de portas TCP abertas para reconhecimento."),
+        ("subfinder", "Subfinder", "Recon & Network", "Enumeração passiva de subdomínios em domínios públicos."),
+        ("dnsx", "DNSx", "Recon & Network", "Resolução e enumeração rápida de registros DNS (A, AAAA, CNAME, MX, TXT)."),
+        ("httpx", "HTTPx", "Recon & Network", "Probe HTTP/S e detecção de stack tecnológica e status."),
+        ("feroxbuster", "Feroxbuster", "Recon & Network", "Fuzzing de rotas ocultas (/admin, /api, /swagger, backups)."),
+        ("katana", "Katana", "Web & DAST", "Crawler HTML e JS (-d 2 -jc) para mapear endpoints e rotas."),
+        ("nuclei", "Nuclei", "Web & DAST", "Scanner DAST por templates (exposures, misconfigs, painéis e CVEs)."),
+        ("testssl.sh", "testssl.sh", "Web & DAST", "Auditoria de TLS/SSL, cifras fracas, protocolos obsoletos e certificados."),
+        ("semgrep", "Semgrep", "Code & SAST", "Análise estática (SAST) multi-linguagem no código-fonte local."),
+        ("gitleaks", "Gitleaks", "Secrets & Frontend", "Detecção de credenciais e chaves no repositório local e histórico Git."),
+        ("trufflehog", "TruffleHog", "Secrets & Frontend", "Varredura de segredos verificados em repositórios Git e arquivos locais."),
+        ("trivy", "Trivy", "Supply Chain & Infra", "Scan de CVEs em dependências e IaC via trivy fs no projeto local."),
+        ("checkov", "Checkov", "Supply Chain & Infra", "Auditoria estática de IaC (Dockerfiles, Compose, Terraform e K8s)."),
+        ("mitmdump", "mitmproxy (mitmdump)", "API & Auth", "Proxy interceptador headless para captura de tráfego HTTP/S e exportação HAR."),
+        ("promptfoo", "Promptfoo", "AI / LLM Security", "Avaliação e red-teaming de LLMs (Prompt Injection, RAG leaks e OWASP LLM)."),
     ];
 
     let results: Vec<ToolStatus> = std::thread::scope(|s| {

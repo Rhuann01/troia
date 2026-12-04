@@ -1,7 +1,9 @@
 pub mod api_auth;
 pub mod bundles;
 pub mod database;
+pub mod fingerprint;
 pub mod headers;
+pub mod supply_chain;
 
 use crate::models::Asset;
 use reqwest::Url;

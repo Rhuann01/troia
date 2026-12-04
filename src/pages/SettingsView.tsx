@@ -5,12 +5,16 @@ import { api } from "../lib/api";
 import type { McpInfo } from "../types";
 
 const MCP_TOOLS = [
-  { name: "troia_list_assets", desc: "Lista apps/sites cadastrados e whitelists" },
+  { name: "troia_list_assets", desc: "Lista apps/sites cadastrados, stack e whitelists" },
   { name: "troia_run_scan", desc: "Dispara auditoria nativa (banco, bundles, headers)" },
   { name: "troia_get_findings", desc: "Consulta achados filtrados por severidade/status" },
   { name: "troia_get_evidence", desc: "Puxa evidências técnicas e SQL/código de correção" },
   { name: "troia_update_finding", desc: "Marca achados como fixed, confirmed ou false_positive" },
   { name: "troia_retest_finding", desc: "Re-testa o achado e fecha como fixed se corrigido" },
+  { name: "troia_export_report", desc: "Gera relatório padronizado (Markdown, HTML ou SARIF)" },
+  { name: "troia_get_routes", desc: "Lista rotas descobertas com status HTTP e formato" },
+  { name: "troia_clear_asset_results", desc: "Limpa achados/scans de um asset mantendo o cadastro" },
+  { name: "troia_import_har", desc: "Faz replay de arquivo .har do DevTools (IDOR/unauth)" },
 ];
 
 export function SettingsView() {

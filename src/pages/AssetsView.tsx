@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ChevronDown,
+  Eraser,
   Folder,
   Globe,
   KeyRound,
@@ -9,7 +10,9 @@ import {
   Play,
   Plus,
   ShieldCheck,
+  Square,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { Asset } from "../types";
 import { AppleModal } from "../components/apple/AppleModal";
@@ -180,6 +183,44 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
     onRefresh();
   };
 
+  const handleClearResults = async (asset: Asset) => {
+    await api.clearAssetResults(asset.id);
+    notify({
+      kind: "success",
+      title: "Resultados limpos",
+      description: `Achados, scans e rotas de "${asset.name}" foram limpos (cadastro preservado).`,
+    });
+    onRefresh();
+  };
+
+  const handleImportHar = (asset: Asset) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".har,.json";
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const summary = await api.importHar(asset.id, text);
+        notify({
+          kind: summary.critical_count > 0 ? "error" : "success",
+          title: `HAR Replay concluído (${asset.name})`,
+          description: `${summary.routes_count ?? 0} rota(s) testadas • ${summary.findings_count} achado(s).`,
+        });
+        onRefresh();
+        onScanComplete?.();
+      } catch (err) {
+        notify({
+          kind: "error",
+          title: "Erro ao importar .HAR",
+          description: String(err),
+        });
+      }
+    };
+    input.click();
+  };
+
   const triggerScan = (asset: Asset, profileOverride?: string, includeExternal = false) => {
     startScan(asset, profileOverride, includeExternal, () => {
       onRefresh();
@@ -246,6 +287,14 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      onClick={() => handleClearResults(a)}
+                      className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-amber-500 hover:bg-amber-500/10"
+                      title="Limpar resultados dos testes (mantém o asset)"
+                    >
+                      <Eraser className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEditModal(a)}
                       className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-blue-500 hover:bg-blue-500/10"
                       title="Editar asset"
@@ -263,6 +312,19 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                   </div>
                 </div>
 
+                {a.tech_stack && a.tech_stack.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {a.tech_stack.map((tech) => (
+                      <span
+                        key={tech}
+                        className="px-2 py-0.5 rounded-md bg-black/[0.04] dark:bg-white/[0.06] text-[11px] font-medium text-neutral-600 dark:text-neutral-300"
+                      >
+                        {tech}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-1.5 text-[12px] text-neutral-600 dark:text-neutral-300">
                   {a.local_path && (
                     <div className="flex items-center gap-2 font-mono truncate">
@@ -279,24 +341,26 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                 </div>
 
                 <div className="pt-2 border-t border-black/6 dark:border-white/8 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    disabled={isScanning}
-                    onClick={() => triggerScan(a)}
-                    className="apple-pressable flex-1 py-2 px-3 rounded-xl bg-blue-500 hover:bg-blue-600 disabled:opacity-60 text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
-                  >
-                    {isScanning ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Auditando...
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-3.5 w-3.5" />
-                        Rodar Scan Nativo
-                      </>
-                    )}
-                  </button>
+                  {isScanning ? (
+                    <button
+                      type="button"
+                      onClick={() => api.cancelScan(a.id)}
+                      className="apple-pressable flex-1 py-2 px-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
+                    >
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <Square className="h-3 w-3 fill-current" />
+                      Cancelar Scan
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => triggerScan(a)}
+                      className="apple-pressable flex-1 py-2 px-3 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[12px] font-medium flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      Rodar Scan Nativo
+                    </button>
+                  )}
 
                   <AppleDropdown
                     align="right"
@@ -304,8 +368,8 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                       <button
                         type="button"
                         disabled={isScanning}
-                        className="apple-card apple-pressable py-2 px-2.5 rounded-xl text-[12px] flex items-center gap-1"
-                        title="Escolher perfil de scan"
+                        className="apple-card apple-pressable py-2 px-2.5 rounded-xl text-[12px] flex items-center gap-1 disabled:opacity-50"
+                        title="Escolher perfil de scan ou importar HAR"
                       >
                         <ChevronDown className="h-3.5 w-3.5" />
                       </button>
@@ -325,6 +389,12 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                         id: "full",
                         label: "Completo (+ Scanners Linux)",
                         onSelect: () => triggerScan(a, undefined, true),
+                      },
+                      {
+                        id: "har",
+                        label: "Importar .HAR (Replay DevTools)",
+                        icon: <Upload className="h-3.5 w-3.5" />,
+                        onSelect: () => handleImportHar(a),
                       },
                     ]}
                   />

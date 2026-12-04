@@ -1,8 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_notification::NotificationExt;
+use troia_core::auditors::api_auth::replay_har_entries;
 use troia_core::db::Database;
 use troia_core::models::{
     Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem, RouteRecord,
@@ -10,17 +13,18 @@ use troia_core::models::{
 };
 use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook};
 use troia_core::orchestrator::{
-    persist_scan_results, persist_scan_results_with_routes, run_audit_for_asset,
-    run_audit_with_progress,
+    persist_scan_results, persist_scan_results_full, persist_scan_results_with_routes,
+    run_audit_for_asset, run_audit_with_progress,
 };
 use troia_core::reports::{
-    generate_html_report_with_routes, generate_markdown_report_with_routes, generate_sarif_report,
+    generate_html_report_full, generate_markdown_report_full, generate_sarif_report,
 };
 use troia_core::tools::{install_tool_linux, list_tool_statuses};
 
 struct AppState {
     db: Mutex<Database>,
     tools_cache: Mutex<Option<Vec<ToolStatus>>>,
+    cancellations: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
 #[tauri::command]
@@ -172,6 +176,11 @@ async fn run_scan(
     };
 
     let effective_profile = profile.clone().unwrap_or_else(|| asset.scan_profile.clone());
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    if let Ok(mut map) = state.cancellations.lock() {
+        map.insert(asset.id.clone(), cancel_flag.clone());
+    }
+
     let _ = app.emit(
         "troia://scan-progress",
         ScanProgressPayload {
@@ -182,10 +191,11 @@ async fn run_scan(
         },
     );
 
-    let (findings, routes) = run_audit_with_progress(
+    let scan_res = run_audit_with_progress(
         &asset,
         profile.as_deref(),
         include_external.unwrap_or(false),
+        Some(cancel_flag.as_ref()),
         |pct, msg| {
             let _ = app.emit(
                 "troia://scan-progress",
@@ -198,17 +208,23 @@ async fn run_scan(
             );
         },
     )
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
+
+    if let Ok(mut map) = state.cancellations.lock() {
+        map.remove(&asset.id);
+    }
+
+    let (findings, routes, tech_stack) = scan_res.map_err(|e| e.to_string())?;
 
     let (summary, webhook_url) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let sum = persist_scan_results_with_routes(
+        let sum = persist_scan_results_full(
             &db,
             &asset,
             &effective_profile,
             &findings,
             &routes,
+            &tech_stack,
         )
         .map_err(|e| e.to_string())?;
         let wh = db.get_setting("webhook_url").ok().flatten();
@@ -299,16 +315,54 @@ async fn retest_finding(
 }
 
 #[tauri::command]
+fn cancel_scan(state: State<AppState>, asset_id: String) -> Result<(), String> {
+    if let Ok(map) = state.cancellations.lock() {
+        if let Some(flag) = map.get(&asset_id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_asset_results(state: State<AppState>, asset_id: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.clear_asset_results(&asset_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn import_har(
+    state: State<'_, AppState>,
+    asset_id: String,
+    har_json: String,
+) -> Result<ScanRunSummary, String> {
+    let asset = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_asset(&asset_id).map_err(|e| e.to_string())?
+    };
+    let (findings, routes) = replay_har_entries(&har_json, &asset).await;
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    persist_scan_results_with_routes(&db, &asset, "har_replay", &findings, &routes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn export_report_file(state: State<AppState>, format: String) -> Result<String, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let stats = db.get_dashboard_stats().map_err(|e| e.to_string())?;
     let findings = db.list_findings(None, None, None).map_err(|e| e.to_string())?;
     let routes = db.list_discovered_routes().unwrap_or_default();
+    let stacks: Vec<String> = db
+        .list_assets()
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|a| a.tech_stack)
+        .collect();
 
     let (ext, content) = match format.as_str() {
-        "html" => ("html", generate_html_report_with_routes(&stats, &findings, &routes)),
+        "html" => ("html", generate_html_report_full(&stats, &findings, &routes, &stacks)),
         "sarif" => ("sarif.json", generate_sarif_report(&findings)),
-        _ => ("md", generate_markdown_report_with_routes(&stats, &findings, &routes)),
+        _ => ("md", generate_markdown_report_full(&stats, &findings, &routes, &stacks)),
     };
 
     let dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
@@ -361,6 +415,7 @@ fn main() {
         .manage(AppState {
             db: Mutex::new(db),
             tools_cache: Mutex::new(None),
+            cancellations: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             get_dashboard_stats,
@@ -368,6 +423,7 @@ fn main() {
             create_asset,
             update_asset,
             delete_asset,
+            clear_asset_results,
             list_findings,
             update_finding_status,
             list_evidence,
@@ -378,6 +434,8 @@ fn main() {
             list_scans,
             list_routes,
             run_scan,
+            cancel_scan,
+            import_har,
             retest_finding,
             export_report_file,
             get_webhook_url,

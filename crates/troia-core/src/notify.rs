@@ -96,6 +96,14 @@ pub async fn dispatch_scan_webhook(
             json!({ "name": "High", "value": format!("`{}`", summary.high_count), "inline": true }),
         ];
 
+        if !summary.tech_stack.is_empty() {
+            fields.push(json!({
+                "name": "Stack Detectada",
+                "value": summary.tech_stack.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(" "),
+                "inline": false
+            }));
+        }
+
         if !summary.top_findings.is_empty() {
             let list = summary
                 .top_findings
