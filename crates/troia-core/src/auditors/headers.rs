@@ -272,3 +272,41 @@ pub async fn audit_headers_and_exposed_files(
 
     findings
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_origin_preserves_port_and_strips_path() {
+        assert_eq!(
+            normalize_origin("https://example.com/api/v1?foo=bar"),
+            "https://example.com"
+        );
+        assert_eq!(
+            normalize_origin("http://localhost:3000/dashboard"),
+            "http://localhost:3000"
+        );
+        assert_eq!(normalize_origin("example.com/"), "example.com");
+    }
+
+    #[test]
+    fn test_is_valid_env_response_rejects_html_and_accepts_dotenv() {
+        assert!(is_valid_env_response(
+            "text/plain",
+            "# comment\nDATABASE_URL=postgres://user:pass@localhost/db\n"
+        ));
+        assert!(!is_valid_env_response(
+            "text/html; charset=utf-8",
+            "DATABASE_URL=postgres://fake"
+        ));
+        assert!(!is_valid_env_response(
+            "text/plain",
+            "<!DOCTYPE html><html><body>KEY=VALUE</body></html>"
+        ));
+        assert!(!is_valid_env_response(
+            "text/plain",
+            "lowercase_key=value\nempty_val=\n"
+        ));
+    }
+}
