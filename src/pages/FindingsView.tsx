@@ -273,21 +273,24 @@ export function FindingsView({
                       </span>
                     </td>
                     <td className="py-3.5 px-4 align-top">
-                      <span className="text-[12px] px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/8 font-mono text-neutral-700 dark:text-neutral-300">
+                      <span
+                        title={f.target}
+                        className="inline-block max-w-[260px] truncate text-[12px] px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/8 font-mono text-neutral-700 dark:text-neutral-300"
+                      >
                         {f.target}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 align-top">
+                    <td className="py-3.5 px-4 align-top whitespace-nowrap">
                       <AppleDropdown
                         align="left"
                         trigger={
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold capitalize whitespace-nowrap ${
                               STATUS_BADGE[f.status] ?? STATUS_BADGE.pending
                             }`}
                           >
                             {f.status.replace("_", " ")}
-                            <ChevronDown className="h-3 w-3 opacity-70" />
+                            <ChevronDown className="h-3 w-3 opacity-70 shrink-0" />
                           </span>
                         }
                         items={[
