@@ -403,6 +403,10 @@ impl Database {
             "DELETE FROM discovered_routes WHERE asset_id = ?1",
             params![asset_id],
         )?;
+        self.conn.execute(
+            "UPDATE assets SET tech_stack = '[]' WHERE id = ?1",
+            params![asset_id],
+        )?;
         Ok(())
     }
 

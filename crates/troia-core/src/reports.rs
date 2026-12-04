@@ -14,6 +14,46 @@ pub fn generate_markdown_report_with_routes(
     generate_markdown_report_full(stats, findings, routes, &[])
 }
 
+fn group_stack_items(stacks: &[String]) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut os = Vec::new();
+    let mut infra = Vec::new();
+    let mut backend = Vec::new();
+    let mut frontend = Vec::new();
+
+    for raw in stacks {
+        let s = raw.trim();
+        if s.is_empty() || !seen.insert(s.to_string()) {
+            continue;
+        }
+        if let Some(v) = s.strip_prefix("OS:") {
+            os.push(v.trim().to_string());
+        } else if let Some(v) = s
+            .strip_prefix("Infra:")
+            .or_else(|| s.strip_prefix("Proxy/CDN:"))
+            .or_else(|| s.strip_prefix("Server:"))
+        {
+            infra.push(v.trim().to_string());
+        } else if let Some(v) = s
+            .strip_prefix("Backend:")
+            .or_else(|| s.strip_prefix("API:"))
+            .or_else(|| s.strip_prefix("Banco/BaaS:"))
+        {
+            backend.push(v.trim().to_string());
+        } else if let Some(v) = s
+            .strip_prefix("Frontend:")
+            .or_else(|| s.strip_prefix("Build:"))
+            .or_else(|| s.strip_prefix("UI:"))
+            .or_else(|| s.strip_prefix("Serviços:"))
+        {
+            frontend.push(v.trim().to_string());
+        } else {
+            frontend.push(s.to_string());
+        }
+    }
+    (os, infra, backend, frontend)
+}
+
 pub fn generate_markdown_report_full(
     stats: &DashboardStats,
     findings: &[Finding],
@@ -21,11 +61,25 @@ pub fn generate_markdown_report_full(
     stacks: &[String],
 ) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
-    let stack_line = if stacks.is_empty() {
-        "**Stack & Ambiente Detectado:** Nenhuma assinatura explícita identificada  \n".to_string()
-    } else {
-        format!("**Stack & Ambiente Detectado:** {}  \n", stacks.join(" • "))
+    let (os_items, infra_items, backend_items, frontend_items) = group_stack_items(stacks);
+    let fmt_group = |v: &[String]| {
+        if v.is_empty() {
+            "Não identificado".to_string()
+        } else {
+            v.join(" • ")
+        }
     };
+    let stack_line = format!(
+        "**Perfil Tecnológico & Ambiente:**  \n\
+         - **Sistema Operacional (OS):** {}  \n\
+         - **Infra / Servidor / Proxy:** {}  \n\
+         - **Backend / API / Banco:** {}  \n\
+         - **Frontend / UI / Serviços:** {}  \n\n",
+        fmt_group(&os_items),
+        fmt_group(&infra_items),
+        fmt_group(&backend_items),
+        fmt_group(&frontend_items)
+    );
     let mut out = format!(
         "# Troia — Relatório Padronizado de Segurança\n\n\
          **Gerado em:** {}  \n\
@@ -144,16 +198,31 @@ pub fn generate_html_report_full(
     stacks: &[String],
 ) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
-    let stack_pills = if stacks.is_empty() {
-        "<div style='margin-top:10px;font-size:12px;color:#6e6e73'>Stack detectada: Nenhuma assinatura explícita identificada</div>".to_string()
-    } else {
-        let items = stacks
-            .iter()
-            .map(|s| format!("<span class='pill'>{}</span>", escape_html(s)))
-            .collect::<Vec<_>>()
-            .join(" ");
-        format!("<div style='margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap'><span style='font-size:12px;color:#6e6e73;align-self:center'>Stack:</span> {}</div>", items)
+    let (os_items, infra_items, backend_items, frontend_items) = group_stack_items(stacks);
+    let render_pills = |items: &[String]| -> String {
+        if items.is_empty() {
+            "<span style='font-size:12px;color:#86868b'>Não identificado</span>".to_string()
+        } else {
+            items
+                .iter()
+                .map(|s| format!("<span class='pill'>{}</span>", escape_html(s)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
     };
+    let stack_section = format!(
+        "<h2>Perfil do Alvo — Stack, Backend &amp; Sistema Operacional</h2>\
+         <div class='stack-grid'>\
+           <div class='card'><div class='sk'>Sistema Operacional (OS)</div><div class='sv'>{}</div></div>\
+           <div class='card'><div class='sk'>Infra / Servidor / Proxy</div><div class='sv'>{}</div></div>\
+           <div class='card'><div class='sk'>Backend / API / Banco</div><div class='sv'>{}</div></div>\
+           <div class='card'><div class='sk'>Frontend / UI / Serviços</div><div class='sv'>{}</div></div>\
+         </div>",
+        render_pills(&os_items),
+        render_pills(&infra_items),
+        render_pills(&backend_items),
+        render_pills(&frontend_items),
+    );
 
     let mut routes_html = String::new();
     if !routes.is_empty() {
@@ -278,6 +347,10 @@ pub fn generate_html_report_full(
            .sub{{color:#6e6e73;font-size:13px}}\
            h2{{font-size:17px;letter-spacing:-0.015em;margin:26px 0 12px}}\
            .stats{{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:24px}}\
+           .stack-grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-bottom:16px}}\
+           .stack-grid .card{{margin-bottom:0}}\
+           .sk{{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:#6e6e73;margin-bottom:8px}}\
+           .sv{{display:flex;flex-wrap:wrap;gap:6px}}\
            .stat,.card{{background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:16px;padding:16px}}\
            .stat{{text-align:center}}\
            .stat .k{{font-size:12px;color:#6e6e73}}\
@@ -301,7 +374,6 @@ pub fn generate_html_report_full(
            {}\
            <h1>TROIA — AppSec Studio</h1>\
            <div class='sub'>Relatório Padronizado de Segurança • Gerado em {} • Ctrl+P para salvar como PDF</div>\
-           {}\
          </div>\
          <div class='stats'>\
            <div class='stat'><div class='k'>Total</div><div class='v'>{}</div></div>\
@@ -312,18 +384,19 @@ pub fn generate_html_report_full(
            <div class='stat'><div class='k'>Rotas</div><div class='v' style='color:#4f46e5'>{}</div></div>\
          </div>\
          {}\
+         {}\
          <h2>Vulnerabilidades &amp; Achados ({})</h2>\
          {}\
          </div></body></html>",
         logo_svg,
         now,
-        stack_pills,
         stats.total_findings,
         stats.critical,
         stats.high,
         stats.medium,
         stats.low,
         routes.len(),
+        stack_section,
         routes_html,
         findings.len(),
         if rows.is_empty() {
