@@ -228,12 +228,137 @@ pub fn parse_nmap_open_ports(raw: &str, host: &str) -> Vec<DiscoveredFinding> {
     }]
 }
 
+pub struct ExternalScanOutput {
+    pub findings: Vec<DiscoveredFinding>,
+    pub discovered_urls: Vec<(String, String)>, // (url, source)
+}
+
+pub fn parse_katana_urls(raw: &str) -> Vec<String> {
+    raw.lines()
+        .map(|l| l.trim())
+        .filter(|l| l.starts_with("http://") || l.starts_with("https://"))
+        .take(60)
+        .map(|s| s.to_string())
+        .collect()
+}
+
+pub fn parse_checkov_json(raw: &str, target: &str) -> Vec<DiscoveredFinding> {
+    let mut findings = Vec::new();
+    let Ok(root) = serde_json::from_str::<Value>(raw) else {
+        return findings;
+    };
+    let blocks: Vec<&Value> = if let Some(arr) = root.as_array() {
+        arr.iter().collect()
+    } else {
+        vec![&root]
+    };
+    for block in blocks {
+        let Some(failed) = block.pointer("/results/failed_checks").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for c in failed.iter().take(25) {
+            let id = c["check_id"].as_str().unwrap_or("CKV");
+            let name = c["check_name"].as_str().unwrap_or("IaC misconfiguration");
+            let file = c["file_path"].as_str().unwrap_or(target);
+            findings.push(DiscoveredFinding {
+                title: format!("IaC ({}): {}", id, name),
+                description: format!("Checkov detectou falha de configuração em '{}': {}", file, name),
+                category: "Supply Chain & Infra".into(),
+                severity: "medium".into(),
+                tool: "checkov".into(),
+                target: file.into(),
+                file_location: Some(file.into()),
+                remediation: Some("Ajuste a configuração do Dockerfile / Docker Compose / IaC conforme a regra Checkov.".into()),
+                fingerprint: make_fingerprint(&["checkov", id, file]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "checkov".into(),
+                    summary: format!("{} em {}", id, file),
+                    payload_json: json!({ "check_id": id, "file": file, "name": name }).to_string(),
+                    masked: false,
+                }],
+            });
+        }
+    }
+    findings
+}
+
+pub async fn run_recon_discovery(
+    target_url: &str,
+    profile: &str,
+) -> (Vec<DiscoveredFinding>, Vec<(String, String)>) {
+    let mut findings = Vec::new();
+    let mut urls: Vec<(String, String)> = Vec::new();
+
+    // 1. Katana crawler (HTML + JS endpoints)
+    if let Some(out) = run_cmd_timeout("katana", &["-u", target_url, "-d", "2", "-jc", "-silent"], 45).await {
+        for u in parse_katana_urls(&out) {
+            urls.push((u, "katana".into()));
+        }
+    }
+
+    // 2. Feroxbuster fast probe on high-value hidden routes (in active_local or light list)
+    let tmp_wl = std::env::temp_dir().join("troia_routes_wl.txt");
+    let _ = std::fs::write(
+        &tmp_wl,
+        "admin\napi\napi/users\napi/orders\napi/config\napi/admin\napi/health\ndashboard\ngraphql\nswagger\nopenapi.json\nmetrics\ndebug\nbackup.zip\n",
+    );
+    let wl_str = tmp_wl.display().to_string();
+    let depth = if profile == "active_local" { "2" } else { "1" };
+    if let Some(out) = run_cmd_timeout(
+        "feroxbuster",
+        &["-u", target_url, "-w", &wl_str, "-d", depth, "--silent", "--no-state", "-t", "10", "-s", "200,301,302,401,403"],
+        35,
+    )
+    .await
+    {
+        for line in out.lines().take(30) {
+            let trimmed = line.trim();
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                urls.push((trimmed.to_string(), "feroxbuster".into()));
+            }
+        }
+    }
+
+    // 3. Subfinder + HTTPx on non-localhost public domains
+    if let Ok(parsed) = Url::parse(target_url) {
+        if let Some(host) = parsed.host_str() {
+            if host != "localhost" && host != "127.0.0.1" && host.contains('.') && !host.ends_with(".trycloudflare.com") {
+                if let Some(sub_out) = run_cmd_timeout("subfinder", &["-d", host, "-silent"], 30).await {
+                    let subs: Vec<String> = sub_out.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(15).collect();
+                    if subs.len() > 1 {
+                        findings.push(DiscoveredFinding {
+                            title: format!("Subdomains Discovered ({} on {})", subs.len(), host),
+                            description: format!("Subfinder encontrou subdomínios ativos/registrados: {}", subs.join(", ")),
+                            category: "Recon & Network".into(),
+                            severity: "info".into(),
+                            tool: "subfinder".into(),
+                            target: host.into(),
+                            file_location: None,
+                            remediation: Some("Verifique se existem ambientes de staging/dev expostos sem proteção.".into()),
+                            fingerprint: make_fingerprint(&["subfinder", host]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "subfinder".into(),
+                                summary: format!("{} subdomínio(s)", subs.len()),
+                                payload_json: json!({ "domain": host, "subdomains": subs }).to_string(),
+                                masked: false,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    (findings, urls)
+}
+
 pub async fn run_external_scanners(
     asset: &Asset,
     target_url: Option<&str>,
     profile: &str,
-) -> Vec<DiscoveredFinding> {
+) -> ExternalScanOutput {
     let mut findings = Vec::new();
+    let mut discovered_urls = Vec::new();
 
     if let Some(lp) = asset.local_path.as_deref() {
         if let Some(out) = run_cmd_timeout(
@@ -253,9 +378,17 @@ pub async fn run_external_scanners(
         if let Some(out) = run_cmd_timeout("semgrep", &["scan", "--json", "--quiet", lp], 90).await {
             findings.extend(parse_semgrep_json(&out, lp));
         }
+
+        if let Some(out) = run_cmd_timeout("checkov", &["-d", lp, "-o", "json", "--quiet", "--compact"], 60).await {
+            findings.extend(parse_checkov_json(&out, lp));
+        }
     }
 
     if let Some(url) = target_url {
+        let (recon_findings, recon_urls) = run_recon_discovery(url, profile).await;
+        findings.extend(recon_findings);
+        discovered_urls.extend(recon_urls);
+
         let args: Vec<&str> = if profile == "passive_prod" {
             vec!["-u", url, "-jsonl", "-silent", "-severity", "critical,high,medium", "-tags", "exposure,misconfig,panel"]
         } else {
@@ -274,5 +407,8 @@ pub async fn run_external_scanners(
         }
     }
 
-    findings
+    ExternalScanOutput {
+        findings,
+        discovered_urls,
+    }
 }

@@ -7,6 +7,23 @@ use std::path::Path;
 pub struct BundleScanResult {
     pub findings: Vec<DiscoveredFinding>,
     pub collected_js_text: String,
+    pub extracted_api_paths: Vec<String>,
+}
+
+fn extract_api_paths_from_js(js: &str) -> Vec<String> {
+    let mut paths = HashSet::new();
+    let mut rest = js;
+    while let Some(idx) = rest.find("/api/") {
+        let candidate: String = rest[idx..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(*c, '/' | '-' | '_' | '.'))
+            .collect();
+        if candidate.len() > 5 && candidate.len() < 80 {
+            paths.insert(candidate);
+        }
+        rest = &rest[idx + 5..];
+    }
+    paths.into_iter().take(25).collect()
 }
 
 fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> {
@@ -37,17 +54,51 @@ fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> 
 pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
     let mut findings = Vec::new();
     let mut collected_js_text = String::new();
+    let mut extracted_api_paths = Vec::new();
     let client = build_http_client();
     let Ok(base_parsed) = Url::parse(base_url) else {
-        return BundleScanResult { findings, collected_js_text };
+        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
     };
 
     let Ok(resp) = client.get(base_url).send().await else {
-        return BundleScanResult { findings, collected_js_text };
+        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
     };
     let Ok(html) = resp.text().await else {
-        return BundleScanResult { findings, collected_js_text };
+        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
     };
+
+    // Check __NEXT_DATA__ inline SSR JSON for sensitive field leaks
+    if let Some(start) = html.find("__NEXT_DATA__") {
+        let slice = &html[start..html.len().min(start + 24000)];
+        let lower = slice.to_lowercase();
+        let leaked_fields: Vec<&str> = ["password_hash", "service_role", "private_key", "secret_key", "credit_card", "cpf"]
+            .into_iter()
+            .filter(|k| lower.contains(k))
+            .collect();
+        if !leaked_fields.is_empty() {
+            findings.push(DiscoveredFinding {
+                title: format!("Sensitive Fields Leaked in __NEXT_DATA__ ({})", leaked_fields.join(", ")),
+                description: format!(
+                    "O HTML inicial em '{}' expõe campos sensíveis ({}) dentro do JSON embutido __NEXT_DATA__.",
+                    base_url,
+                    leaked_fields.join(", ")
+                ),
+                category: "Secrets & Frontend".into(),
+                severity: "high".into(),
+                tool: "troia-bundles".into(),
+                target: base_url.into(),
+                file_location: None,
+                remediation: Some("Filtre/serialize apenas campos públicos antes de enviar props do servidor (getServerSideProps / Server Components) para o cliente.".into()),
+                fingerprint: make_fingerprint(&["next-data-leak", base_url]),
+                evidences: vec![DiscoveredEvidence {
+                    kind: "html_ssr".into(),
+                    summary: format!("Campos encontrados em __NEXT_DATA__: {}", leaked_fields.join(", ")),
+                    payload_json: json!({ "url": base_url, "fields": leaked_fields }).to_string(),
+                    masked: true,
+                }],
+            });
+        }
+    }
 
     // Extract script src="..."
     let mut script_urls = HashSet::new();
@@ -77,6 +128,32 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                 if let Ok(js_body) = js_resp.text().await {
                     collected_js_text.push_str(&js_body);
                     collected_js_text.push('\n');
+
+                    // Detect insecure token storage in localStorage
+                    if (js_body.contains("localStorage.setItem") || js_body.contains("sessionStorage.setItem"))
+                        && (js_body.contains("access_token") || js_body.contains("auth_token") || js_body.contains("jwt"))
+                    {
+                        findings.push(DiscoveredFinding {
+                            title: "Auth Token Stored in localStorage / sessionStorage".into(),
+                            description: format!(
+                                "O bundle '{}' armazena tokens de autenticação em Web Storage, deixando a sessão vulnerável a roubo caso exista XSS.",
+                                js_url
+                            ),
+                            category: "Secrets & Frontend".into(),
+                            severity: "medium".into(),
+                            tool: "troia-bundles".into(),
+                            target: js_url.clone(),
+                            file_location: None,
+                            remediation: Some("Prefira cookies HttpOnly + Secure + SameSite para armazenar tokens de sessão.".into()),
+                            fingerprint: make_fingerprint(&["localstorage-token", base_url]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "js_bundle".into(),
+                                summary: format!("localStorage/sessionStorage com token em {}", js_url),
+                                payload_json: json!({ "bundle_url": js_url }).to_string(),
+                                masked: false,
+                            }],
+                        });
+                    }
 
                     for (label, sev, masked_snippet) in find_secret_matches(&js_body) {
                         findings.push(DiscoveredFinding {
@@ -136,9 +213,12 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
         }
     }
 
+    extracted_api_paths = extract_api_paths_from_js(&collected_js_text);
+
     BundleScanResult {
         findings,
         collected_js_text,
+        extracted_api_paths,
     }
 }
 

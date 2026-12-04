@@ -138,4 +138,21 @@ pub struct ScanRunSummary {
     pub findings_count: usize,
     pub critical_count: usize,
     pub high_count: usize,
+    #[serde(default)]
+    pub routes_count: usize,
+    #[serde(default)]
+    pub top_findings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouteRecord {
+    pub id: String,
+    pub scan_id: String,
+    pub asset_id: String,
+    pub url: String,
+    pub source: String,
+    pub status_code: i64,
+    pub content_type: String,
+    pub response_shape: String,
+    pub created_at: String,
 }

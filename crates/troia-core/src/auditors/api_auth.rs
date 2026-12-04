@@ -1,6 +1,7 @@
 use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
-use crate::models::Asset;
+use crate::models::{Asset, RouteRecord};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
@@ -436,4 +437,168 @@ pub async fn audit_runtime_api_auth(
     }
 
     findings
+}
+
+fn summarize_response_shape(content_type: &str, body: &str) -> String {
+    let trimmed = body.trim();
+    if content_type.contains("json") || trimmed.starts_with('{') || trimmed.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+            if let Some(obj) = v.as_object() {
+                let keys: Vec<&str> = obj.keys().take(6).map(|k| k.as_str()).collect();
+                return format!("JSON object {{ {} }}", keys.join(", "));
+            }
+            if let Some(arr) = v.as_array() {
+                if let Some(first) = arr.first().and_then(|x| x.as_object()) {
+                    let keys: Vec<&str> = first.keys().take(6).map(|k| k.as_str()).collect();
+                    return format!("JSON array[{}] {{ {} }}", arr.len(), keys.join(", "));
+                }
+                return format!("JSON array[{}]", arr.len());
+            }
+        }
+    }
+    if content_type.contains("html") || trimmed.starts_with("<!") || trimmed.starts_with("<html") {
+        return "HTML document".into();
+    }
+    if trimmed.is_empty() {
+        return "empty".into();
+    }
+    format!("text ({} bytes)", body.len())
+}
+
+pub async fn probe_discovered_routes_and_graphql(
+    base_url: &str,
+    asset: &Asset,
+    raw_urls: &[(String, String)],
+) -> (Vec<DiscoveredFinding>, Vec<RouteRecord>) {
+    let mut findings = Vec::new();
+    let mut records = Vec::new();
+    let mut seen = HashSet::new();
+    let client = build_http_client();
+    let base = base_url.trim_end_matches('/');
+
+    for (raw, source) in raw_urls.iter().take(40) {
+        let full_url = if raw.starts_with("http://") || raw.starts_with("https://") {
+            raw.clone()
+        } else {
+            format!("{}/{}", base, raw.trim_start_matches('/'))
+        };
+        if !seen.insert(full_url.clone()) {
+            continue;
+        }
+        // Skip static assets
+        let lower = full_url.to_lowercase();
+        if lower.ends_with(".png")
+            || lower.ends_with(".jpg")
+            || lower.ends_with(".svg")
+            || lower.ends_with(".css")
+            || lower.ends_with(".woff2")
+            || lower.ends_with(".ico")
+        {
+            continue;
+        }
+
+        if let Ok(resp) = client.get(&full_url).send().await {
+            let status = resp.status().as_u16() as i64;
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            let body = resp.text().await.unwrap_or_default();
+            let shape = summarize_response_shape(&ct, &body);
+
+            records.push(RouteRecord {
+                id: String::new(),
+                scan_id: String::new(),
+                asset_id: asset.id.clone(),
+                url: full_url.clone(),
+                source: source.clone(),
+                status_code: status,
+                content_type: ct.clone(),
+                response_shape: shape.clone(),
+                created_at: String::new(),
+            });
+
+            // Flag sensitive-looking API/admin routes returning 200 JSON without auth
+            if status == 200
+                && shape.starts_with("JSON")
+                && (lower.contains("/api/") || lower.contains("/admin") || lower.contains("/users") || lower.contains("/orders"))
+                && !lower.contains("/health")
+                && !lower.contains("/status")
+                && !lower.contains("/public")
+            {
+                findings.push(DiscoveredFinding {
+                    title: format!("Unauthenticated Endpoint Exposed ({})", source),
+                    description: format!(
+                        "A rota '{}' descoberta via {} retornou HTTP 200 sem login. Formato: {}",
+                        full_url, source, shape
+                    ),
+                    category: "API & Auth".into(),
+                    severity: "high".into(),
+                    tool: format!("troia-chain-{}", source),
+                    target: full_url.clone(),
+                    file_location: None,
+                    remediation: Some("Proteja esta rota com middleware de autenticação/autorização no backend.".into()),
+                    fingerprint: make_fingerprint(&["chained-unauth", &full_url]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "chained_route".into(),
+                        summary: format!("HTTP 200 • {}", shape),
+                        payload_json: json!({
+                            "url": full_url,
+                            "source": source,
+                            "status": status,
+                            "content_type": ct,
+                            "response_shape": shape
+                        })
+                        .to_string(),
+                        masked: true,
+                    }],
+                });
+            }
+        }
+    }
+
+    // GraphQL Introspection check
+    for gql_path in ["/graphql", "/api/graphql"] {
+        let gql_url = format!("{}{}", base, gql_path);
+        if let Ok(resp) = client
+            .post(&gql_url)
+            .json(&json!({ "query": "{ __schema { types { name } } }" }))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if body.contains("__schema") && body.contains("types") {
+                        findings.push(DiscoveredFinding {
+                            title: format!("GraphQL Introspection Enabled ({})", gql_path),
+                            description: format!(
+                                "O endpoint '{}' permite queries de Introspection sem autenticação, expondo todo o schema de tipos e mutations.",
+                                gql_url
+                            ),
+                            category: "API & Auth".into(),
+                            severity: "medium".into(),
+                            tool: "troia-api".into(),
+                            target: gql_url.clone(),
+                            file_location: None,
+                            remediation: Some("Desabilite GraphQL Introspection em produção.".into()),
+                            fingerprint: make_fingerprint(&["graphql-introspection", &gql_url]),
+                            evidences: vec![DiscoveredEvidence {
+                                kind: "graphql".into(),
+                                summary: "Introspection retornou __schema.types".into(),
+                                payload_json: json!({ "url": gql_url }).to_string(),
+                                masked: false,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    (findings, records)
 }

@@ -87,20 +87,36 @@ pub async fn dispatch_scan_webhook(
             )
         };
 
+        let mut fields = vec![
+            json!({ "name": "Asset", "value": format!("`{}`", summary.asset_name), "inline": true }),
+            json!({ "name": "Perfil", "value": format!("`{}`", profile), "inline": true }),
+            json!({ "name": "Status", "value": format!("`{}`", action_label), "inline": true }),
+            json!({ "name": "Total / Rotas", "value": format!("`{} / {}`", summary.findings_count, summary.routes_count), "inline": true }),
+            json!({ "name": "Critical", "value": format!("`{}`", summary.critical_count), "inline": true }),
+            json!({ "name": "High", "value": format!("`{}`", summary.high_count), "inline": true }),
+        ];
+
+        if !summary.top_findings.is_empty() {
+            let list = summary
+                .top_findings
+                .iter()
+                .map(|t| format!("• {}", t))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fields.push(json!({
+                "name": "Principais Achados",
+                "value": list,
+                "inline": false
+            }));
+        }
+
         json!({
             "username": "Troia AppSec",
             "embeds": [{
                 "title": title,
                 "description": status_text,
                 "color": color,
-                "fields": [
-                    { "name": "Asset", "value": format!("`{}`", summary.asset_name), "inline": true },
-                    { "name": "Perfil", "value": format!("`{}`", profile), "inline": true },
-                    { "name": "Total", "value": format!("`{}`", summary.findings_count), "inline": true },
-                    { "name": "Critical", "value": format!("`{}`", summary.critical_count), "inline": true },
-                    { "name": "High", "value": format!("`{}`", summary.high_count), "inline": true },
-                    { "name": "Status", "value": format!("`{}`", action_label), "inline": true }
-                ],
+                "fields": fields,
                 "footer": { "text": "Troia AppSec Studio" },
                 "timestamp": Utc::now().to_rfc3339()
             }]

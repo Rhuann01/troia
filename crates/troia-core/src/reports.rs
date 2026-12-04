@@ -1,16 +1,51 @@
-use crate::models::{DashboardStats, Finding};
+use crate::models::{DashboardStats, Finding, RouteRecord};
 use chrono::Utc;
 use serde_json::json;
 
 pub fn generate_markdown_report(stats: &DashboardStats, findings: &[Finding]) -> String {
+    generate_markdown_report_with_routes(stats, findings, &[])
+}
+
+pub fn generate_markdown_report_with_routes(
+    stats: &DashboardStats,
+    findings: &[Finding],
+    routes: &[RouteRecord],
+) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
     let mut out = format!(
-        "# Troia — Relatório de Segurança\n\n\
+        "# Troia — Relatório Padronizado de Segurança\n\n\
          **Gerado em:** {}  \n\
-         **Total de Achados:** {} (`Critical`: {}, `High`: {}, `Medium`: {}, `Low`: {})\n\n---\n\n",
-        now, stats.total_findings, stats.critical, stats.high, stats.medium, stats.low
+         **Resumo Executivo:**\n\n\
+         | Total | Critical | High | Medium | Low | Rotas Mapeadas |\n\
+         | :---: | :---: | :---: | :---: | :---: | :---: |\n\
+         | {} | {} | {} | {} | {} | {} |\n\n---\n\n",
+        now,
+        stats.total_findings,
+        stats.critical,
+        stats.high,
+        stats.medium,
+        stats.low,
+        routes.len()
     );
 
+    if !routes.is_empty() {
+        out.push_str("## Rotas & Endpoints Descobertos (API & Web)\n\n");
+        out.push_str("| URL / Rota | Origem | Status | Content-Type | Formato do Retorno |\n");
+        out.push_str("| :--- | :--- | :---: | :--- | :--- |\n");
+        for r in routes.iter().take(60) {
+            out.push_str(&format!(
+                "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
+                r.url,
+                r.source,
+                r.status_code,
+                if r.content_type.is_empty() { "-" } else { &r.content_type },
+                if r.response_shape.is_empty() { "-" } else { &r.response_shape }
+            ));
+        }
+        out.push_str("\n---\n\n");
+    }
+
+    out.push_str("## Vulnerabilidades & Achados\n\n");
     if findings.is_empty() {
         out.push_str("_Nenhuma vulnerabilidade registrada._\n");
         return out;
@@ -18,7 +53,7 @@ pub fn generate_markdown_report(stats: &DashboardStats, findings: &[Finding]) ->
 
     for (i, f) in findings.iter().enumerate() {
         out.push_str(&format!(
-            "## {}. [{}] {}\n\
+            "### {}. [{}] {}\n\
              - **Asset:** {} (`{}`)\n\
              - **Status:** `{}` | **Ferramenta:** `{}`\n",
             i + 1,
@@ -42,7 +77,48 @@ pub fn generate_markdown_report(stats: &DashboardStats, findings: &[Finding]) ->
 }
 
 pub fn generate_html_report(stats: &DashboardStats, findings: &[Finding]) -> String {
+    generate_html_report_with_routes(stats, findings, &[])
+}
+
+pub fn generate_html_report_with_routes(
+    stats: &DashboardStats,
+    findings: &[Finding],
+    routes: &[RouteRecord],
+) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
+
+    let mut routes_html = String::new();
+    if !routes.is_empty() {
+        let mut trs = String::new();
+        for r in routes.iter().take(60) {
+            trs.push_str(&format!(
+                "<tr>\
+                   <td class='mono'>{}</td>\
+                   <td><span class='pill'>{}</span></td>\
+                   <td class='mono'>{}</td>\
+                   <td class='mono'>{}</td>\
+                   <td class='mono'>{}</td>\
+                 </tr>",
+                escape_html(&r.url),
+                escape_html(&r.source),
+                r.status_code,
+                escape_html(if r.content_type.is_empty() { "-" } else { &r.content_type }),
+                escape_html(if r.response_shape.is_empty() { "-" } else { &r.response_shape })
+            ));
+        }
+        routes_html = format!(
+            "<h2>Rotas &amp; Endpoints Descobertos ({})</h2>\
+             <div class='card table-wrap'>\
+               <table>\
+                 <thead><tr><th>URL / Rota</th><th>Origem</th><th>Status</th><th>Content-Type</th><th>Formato do Retorno</th></tr></thead>\
+                 <tbody>{}</tbody>\
+               </table>\
+             </div>",
+            routes.len(),
+            trs
+        );
+    }
+
     let mut rows = String::new();
     for f in findings {
         let color = match f.severity.as_str() {
@@ -57,14 +133,20 @@ pub fn generate_html_report(stats: &DashboardStats, findings: &[Finding]) -> Str
             .as_deref()
             .map(|r| format!("<pre>{}</pre>", escape_html(r)))
             .unwrap_or_default();
+        let loc_html = f
+            .file_location
+            .as_deref()
+            .map(|l| format!("<div class='loc'>Arquivo: {}</div>", escape_html(l)))
+            .unwrap_or_default();
         rows.push_str(&format!(
             "<div class='card'>\
                <div class='row-head'>\
                  <span class='badge' style='background:{}'>{}</span>\
                  <strong>{}</strong>\
-                 <span class='meta'>{} • {}</span>\
+                 <span class='meta'>{} • {} • {}</span>\
                </div>\
                <p class='target'>{}</p>\
+               {}\
                <p>{}</p>\
                {}\
              </div>",
@@ -72,43 +154,85 @@ pub fn generate_html_report(stats: &DashboardStats, findings: &[Finding]) -> Str
             escape_html(&f.severity.to_uppercase()),
             escape_html(&f.title),
             escape_html(&f.asset_name),
+            escape_html(&f.tool),
             escape_html(&f.status),
             escape_html(&f.target),
+            loc_html,
             escape_html(&f.description),
             rem_html
         ));
     }
 
+    let logo_svg = "<svg width='56' height='56' viewBox='0 0 56 56' fill='none' xmlns='http://www.w3.org/2000/svg'>\
+      <defs><linearGradient id='tg' x1='0' y1='0' x2='56' y2='56' gradientUnits='userSpaceOnUse'>\
+        <stop stop-color='#3B82F6'/><stop offset='1' stop-color='#4F46E5'/>\
+      </linearGradient></defs>\
+      <rect width='56' height='56' rx='15' fill='url(#tg)'/>\
+      <path d='M36 29c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C23.5 36.5 20 34 20 29v-7a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C30.51 19.81 33 21 35 21a1 1 0 0 1 1 1z' stroke='#fff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/>\
+    </svg>";
+
     format!(
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>\
-         <title>Troia Security Report</title>\
+         <title>Troia — Relatório de Segurança</title>\
          <style>\
-           body{{font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:36px;line-height:1.5}}\
-           .wrap{{max-width:920px;margin:0 auto}}\
-           h1{{letter-spacing:-0.02em;margin:0 0 4px}}\
-           .sub{{color:#6e6e73;font-size:13px;margin-bottom:24px}}\
-           .stats{{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:24px}}\
+           body{{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:40px 28px;line-height:1.5}}\
+           .wrap{{max-width:980px;margin:0 auto}}\
+           .header{{text-align:center;margin-bottom:28px;padding-bottom:22px;border-bottom:1px solid rgba(0,0,0,.08)}}\
+           .header h1{{letter-spacing:-0.025em;margin:12px 0 4px;font-size:26px}}\
+           .sub{{color:#6e6e73;font-size:13px}}\
+           h2{{font-size:17px;letter-spacing:-0.015em;margin:26px 0 12px}}\
+           .stats{{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:24px}}\
            .stat,.card{{background:#fff;border:1px solid rgba(0,0,0,.08);border-radius:16px;padding:16px}}\
+           .stat{{text-align:center}}\
+           .stat .k{{font-size:12px;color:#6e6e73}}\
            .stat .v{{font-size:24px;font-weight:700;margin-top:4px}}\
            .card{{margin-bottom:14px}}\
+           .table-wrap{{padding:0;overflow-x:auto}}\
+           table{{width:100%;border-collapse:collapse;font-size:12px}}\
+           th,td{{text-align:left;padding:10px 14px;border-bottom:1px solid rgba(0,0,0,.06)}}\
+           th{{color:#6e6e73;font-weight:600;background:#fafafa}}\
+           .mono{{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}}\
+           .pill{{background:#eef2ff;color:#4338ca;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600}}\
            .row-head{{display:flex;align-items:center;gap:10px;flex-wrap:wrap}}\
-           .badge{{color:#fff;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px}}\
+           .badge{{color:#fff;font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px}}\
            .meta{{margin-left:auto;font-size:12px;color:#6e6e73}}\
-           .target{{font-family:monospace;font-size:12px;color:#3b82f6;margin:8px 0 4px}}\
-           pre{{background:#111827;color:#a7f3d0;padding:12px;border-radius:10px;overflow-x:auto;font-size:12px}}\
+           .target{{font-family:ui-monospace,monospace;font-size:12px;color:#2563eb;margin:8px 0 4px;word-break:break-all}}\
+           .loc{{font-family:ui-monospace,monospace;font-size:11px;color:#6e6e73;margin-bottom:6px}}\
+           pre{{background:#0f172a;color:#a7f3d0;padding:12px 14px;border-radius:12px;white-space:pre-wrap;word-break:break-word;font-size:12px;margin:10px 0 0}}\
            @media print{{body{{background:#fff;padding:0}} .card{{break-inside:avoid}}}}\
          </style></head><body><div class='wrap'>\
-         <h1>Troia — Relatório de Segurança</h1>\
-         <div class='sub'>Gerado em {} • Para salvar em PDF, use Ctrl+P → Salvar como PDF</div>\
+         <div class='header'>\
+           {}\
+           <h1>TROIA — AppSec Studio</h1>\
+           <div class='sub'>Relatório Padronizado de Segurança • Gerado em {} • Ctrl+P para salvar como PDF</div>\
+         </div>\
          <div class='stats'>\
-           <div class='stat'><div>Total</div><div class='v'>{}</div></div>\
-           <div class='stat'><div>Critical</div><div class='v' style='color:#e11d48'>{}</div></div>\
-           <div class='stat'><div>High</div><div class='v' style='color:#f43f5e'>{}</div></div>\
-           <div class='stat'><div>Medium</div><div class='v' style='color:#d97706'>{}</div></div>\
-           <div class='stat'><div>Low</div><div class='v' style='color:#2563eb'>{}</div></div>\
-         </div>{}\
+           <div class='stat'><div class='k'>Total</div><div class='v'>{}</div></div>\
+           <div class='stat'><div class='k'>Critical</div><div class='v' style='color:#e11d48'>{}</div></div>\
+           <div class='stat'><div class='k'>High</div><div class='v' style='color:#f43f5e'>{}</div></div>\
+           <div class='stat'><div class='k'>Medium</div><div class='v' style='color:#d97706'>{}</div></div>\
+           <div class='stat'><div class='k'>Low</div><div class='v' style='color:#2563eb'>{}</div></div>\
+           <div class='stat'><div class='k'>Rotas</div><div class='v' style='color:#4f46e5'>{}</div></div>\
+         </div>\
+         {}\
+         <h2>Vulnerabilidades &amp; Achados ({})</h2>\
+         {}\
          </div></body></html>",
-        now, stats.total_findings, stats.critical, stats.high, stats.medium, stats.low, rows
+        logo_svg,
+        now,
+        stats.total_findings,
+        stats.critical,
+        stats.high,
+        stats.medium,
+        stats.low,
+        routes.len(),
+        routes_html,
+        findings.len(),
+        if rows.is_empty() {
+            "<div class='card'>Nenhuma vulnerabilidade registrada neste relatório.</div>".to_string()
+        } else {
+            rows
+        }
     )
 }
 

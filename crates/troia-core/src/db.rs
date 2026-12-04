@@ -1,7 +1,7 @@
 use crate::auditors::DiscoveredFinding;
 use crate::models::{
     Asset, AssetAuthConfig, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem,
-    ScanRecord,
+    RouteRecord, ScanRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, Result};
@@ -31,6 +31,20 @@ impl Database {
         );
         conn.execute(
             "CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS discovered_routes (
+                id TEXT PRIMARY KEY,
+                scan_id TEXT NOT NULL,
+                asset_id TEXT NOT NULL,
+                url TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status_code INTEGER NOT NULL DEFAULT 0,
+                content_type TEXT NOT NULL DEFAULT '',
+                response_shape TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )",
             [],
         )?;
         Ok(Self { conn })
@@ -515,5 +529,56 @@ impl Database {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    pub fn save_discovered_routes(
+        &self,
+        scan_id: &str,
+        asset_id: &str,
+        routes: &[RouteRecord],
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM discovered_routes WHERE asset_id = ?1",
+            params![asset_id],
+        )?;
+        for r in routes {
+            self.conn.execute(
+                "INSERT INTO discovered_routes (id, scan_id, asset_id, url, source, status_code, content_type, response_shape, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    scan_id,
+                    asset_id,
+                    r.url,
+                    r.source,
+                    r.status_code,
+                    r.content_type,
+                    r.response_shape,
+                    Utc::now().to_rfc3339()
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_discovered_routes(&self) -> Result<Vec<RouteRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, scan_id, asset_id, url, source, status_code, content_type, response_shape, created_at
+             FROM discovered_routes ORDER BY created_at DESC LIMIT 200",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RouteRecord {
+                id: row.get(0)?,
+                scan_id: row.get(1)?,
+                asset_id: row.get(2)?,
+                url: row.get(3)?,
+                source: row.get(4)?,
+                status_code: row.get(5)?,
+                content_type: row.get(6)?,
+                response_shape: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })?;
+        rows.collect()
     }
 }

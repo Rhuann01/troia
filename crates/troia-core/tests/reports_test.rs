@@ -1,7 +1,7 @@
 use troia_core::db::Database;
-use troia_core::models::{DashboardStats, Finding};
+use troia_core::models::{DashboardStats, Finding, RouteRecord};
 use troia_core::reports::{
-    generate_html_report, generate_markdown_report, generate_sarif_report,
+    generate_html_report_with_routes, generate_markdown_report_with_routes, generate_sarif_report,
 };
 
 fn sample_data() -> (DashboardStats, Vec<Finding>) {
@@ -39,14 +39,27 @@ fn sample_data() -> (DashboardStats, Vec<Finding>) {
 #[test]
 fn test_report_exporters() {
     let (stats, findings) = sample_data();
+    let routes = vec![RouteRecord {
+        id: "r1".into(),
+        scan_id: "s1".into(),
+        asset_id: "a1".into(),
+        url: "https://meuapp.com/api/orders".into(),
+        source: "katana".into(),
+        status_code: 200,
+        content_type: "application/json".into(),
+        response_shape: "JSON array[5] { id, email, total }".into(),
+        created_at: "2026-12-03T18:00:00Z".into(),
+    }];
 
-    let md = generate_markdown_report(&stats, &findings);
-    assert!(md.contains("Troia — Relatório de Segurança"));
+    let md = generate_markdown_report_with_routes(&stats, &findings, &routes);
+    assert!(md.contains("Troia — Relatório Padronizado de Segurança"));
     assert!(md.contains("[CRITICAL] Supabase Table 'users' Exposed"));
+    assert!(md.contains("JSON array[5] { id, email, total }"));
 
-    let html = generate_html_report(&stats, &findings);
-    assert!(html.contains("<html"));
-    assert!(html.contains("Supabase Table &#39;users&#39; Exposed") || html.contains("Supabase Table 'users' Exposed"));
+    let html = generate_html_report_with_routes(&stats, &findings, &routes);
+    assert!(html.contains("<svg"));
+    assert!(html.contains("TROIA — AppSec Studio"));
+    assert!(html.contains("Rotas &amp; Endpoints Descobertos"));
 
     let sarif = generate_sarif_report(&findings);
     assert!(sarif.contains("\"version\": \"2.1.0\""));

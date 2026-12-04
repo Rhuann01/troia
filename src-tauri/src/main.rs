@@ -10,9 +10,12 @@ use troia_core::models::{
 };
 use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook};
 use troia_core::orchestrator::{
-    persist_scan_results, run_audit_for_asset, run_audit_with_progress,
+    persist_scan_results, persist_scan_results_with_routes, run_audit_for_asset,
+    run_audit_with_progress,
 };
-use troia_core::reports::{generate_html_report, generate_markdown_report, generate_sarif_report};
+use troia_core::reports::{
+    generate_html_report_with_routes, generate_markdown_report_with_routes, generate_sarif_report,
+};
 use troia_core::tools::{install_tool_linux, list_tool_statuses};
 
 struct AppState {
@@ -173,7 +176,7 @@ async fn run_scan(
         },
     );
 
-    let findings = run_audit_with_progress(
+    let (findings, routes) = run_audit_with_progress(
         &asset,
         profile.as_deref(),
         include_external.unwrap_or(false),
@@ -194,8 +197,14 @@ async fn run_scan(
 
     let (summary, webhook_url) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
-        let sum = persist_scan_results(&db, &asset, &effective_profile, &findings)
-            .map_err(|e| e.to_string())?;
+        let sum = persist_scan_results_with_routes(
+            &db,
+            &asset,
+            &effective_profile,
+            &findings,
+            &routes,
+        )
+        .map_err(|e| e.to_string())?;
         let wh = db.get_setting("webhook_url").ok().flatten();
         (sum, wh)
     };
@@ -288,11 +297,12 @@ fn export_report_file(state: State<AppState>, format: String) -> Result<String, 
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let stats = db.get_dashboard_stats().map_err(|e| e.to_string())?;
     let findings = db.list_findings(None, None, None).map_err(|e| e.to_string())?;
+    let routes = db.list_discovered_routes().unwrap_or_default();
 
     let (ext, content) = match format.as_str() {
-        "html" => ("html", generate_html_report(&stats, &findings)),
+        "html" => ("html", generate_html_report_with_routes(&stats, &findings, &routes)),
         "sarif" => ("sarif.json", generate_sarif_report(&findings)),
-        _ => ("md", generate_markdown_report(&stats, &findings)),
+        _ => ("md", generate_markdown_report_with_routes(&stats, &findings, &routes)),
     };
 
     let dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
