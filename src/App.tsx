@@ -1,19 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bell, Check, Play, Terminal } from "lucide-react";
 import { Sidebar, type NavTab } from "./components/layout/Sidebar";
 import { Titlebar } from "./components/layout/Titlebar";
-import { AppleToastProvider } from "./components/apple/AppleToast";
+import { AppleToastProvider, useAppleToast } from "./components/apple/AppleToast";
 import { TroiaActivityProvider, useTroiaActivity } from "./components/apple/ActivityContext";
 import { CommandPalette } from "./components/apple/CommandPalette";
-import { FindingsView } from "./pages/FindingsView";
-import { AssetsView } from "./pages/AssetsView";
-import { ToolsView } from "./pages/ToolsView";
-import { SettingsView } from "./pages/SettingsView";
 import { DashboardView } from "./pages/DashboardView";
-import { ReportsView } from "./pages/ReportsView";
-import { AttackLabView } from "./pages/AttackLabView";
 import { api } from "./lib/api";
+
+const FindingsView = lazy(() =>
+  import("./pages/FindingsView").then((m) => ({ default: m.FindingsView }))
+);
+const AssetsView = lazy(() =>
+  import("./pages/AssetsView").then((m) => ({ default: m.AssetsView }))
+);
+const ToolsView = lazy(() =>
+  import("./pages/ToolsView").then((m) => ({ default: m.ToolsView }))
+);
+const SettingsView = lazy(() =>
+  import("./pages/SettingsView").then((m) => ({ default: m.SettingsView }))
+);
+const ReportsView = lazy(() =>
+  import("./pages/ReportsView").then((m) => ({ default: m.ReportsView }))
+);
+const AttackLabView = lazy(() =>
+  import("./pages/AttackLabView").then((m) => ({ default: m.AttackLabView }))
+);
 import { I18nProvider, useI18n } from "./lib/i18n";
 import type {
   Asset,
@@ -39,6 +52,7 @@ const INITIAL_STATS: DashboardStats = {
 
 function TroiaShell() {
   const { openLogs } = useTroiaActivity();
+  const { notify } = useAppleToast();
   const { t } = useI18n();
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [dark, setDark] = useState<boolean>(() => {
@@ -98,6 +112,8 @@ function TroiaShell() {
     }
   }, []);
 
+  const clearInitialPreview = useCallback(() => setPreviewReport(null), []);
+
   useEffect(() => {
     refreshAll();
     const timer = setTimeout(() => {
@@ -134,6 +150,7 @@ function TroiaShell() {
         />
 
         <main className="flex-1 h-full overflow-y-auto px-7 py-6">
+        <Suspense fallback={null}>
         <AnimatePresence mode="wait">
           <motion.div
             key={tab}
@@ -184,7 +201,7 @@ function TroiaShell() {
               <ReportsView
                 assets={assets}
                 initialPreviewReport={previewReport}
-                onClearInitialPreview={() => setPreviewReport(null)}
+                onClearInitialPreview={clearInitialPreview}
               />
             )}
 
@@ -262,7 +279,7 @@ function TroiaShell() {
                           <tbody className="divide-y divide-black/6 dark:divide-white/6">
                             {routes.map((r) => (
                               <tr key={r.id}>
-                                <td className="py-2.5 px-4 font-mono text-blue-600 dark:text-blue-400 break-all">
+                                <td className="media-sensitive py-2.5 px-4 font-mono text-blue-600 dark:text-blue-400 break-all">
                                   {r.url}
                                 </td>
                                 <td className="py-2.5 px-4 whitespace-nowrap">
@@ -317,8 +334,16 @@ function TroiaShell() {
                           <button
                             type="button"
                             onClick={async () => {
-                              await api.markNotificationRead(n.id);
-                              refreshAll();
+                              try {
+                                await api.markNotificationRead(n.id);
+                                refreshAll();
+                              } catch (err) {
+                                notify({
+                                  kind: "error",
+                                  title: "Erro ao marcar notificação",
+                                  description: String(err),
+                                });
+                              }
                             }}
                             className="apple-pressable px-3 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 text-[12px] flex items-center gap-1"
                           >
@@ -336,6 +361,7 @@ function TroiaShell() {
             {tab === "settings" && <SettingsView />}
           </motion.div>
         </AnimatePresence>
+        </Suspense>
         </main>
       </div>
       <CommandPalette

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -41,7 +41,7 @@ interface DashboardViewProps {
   tools: ToolStatus[];
   mediaMode: boolean;
   onToggleMediaMode: () => void;
-  onNavigate: (tab: "findings" | "assets" | "pentest" | "reports" | "tools") => void;
+  onNavigate: (tab: "findings" | "assets" | "pentest" | "reports" | "tasks" | "tools") => void;
 }
 
 export function DashboardView({
@@ -60,6 +60,15 @@ export function DashboardView({
   const { t } = useI18n();
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const isScanning = scanningAssetIds.size > 0;
+
+  useEffect(() => {
+    if (!cardModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCardModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cardModalOpen]);
 
   const penalty =
     stats.critical * 18 + stats.high * 9 + stats.medium * 4 + stats.low * 1;
@@ -427,7 +436,7 @@ export function DashboardView({
         </div>
 
         <div
-          onClick={() => onNavigate("reports")}
+          onClick={() => onNavigate("tasks")}
           className="apple-card apple-pressable cursor-pointer rounded-2xl p-4"
         >
           <div className="flex items-center justify-between text-[12px] text-neutral-500">
@@ -670,6 +679,9 @@ export function DashboardView({
               className="absolute inset-0 bg-black/50 backdrop-blur-sm"
             />
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Boletim do Dev"
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 8 }}

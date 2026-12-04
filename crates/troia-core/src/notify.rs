@@ -1,15 +1,77 @@
+use crate::auditors::floor_char_boundary;
 use crate::models::ScanRunSummary;
 use chrono::Utc;
+use reqwest::Url;
 use serde_json::{json, Value};
+use std::net::IpAddr;
 use std::time::Duration;
+
+fn is_forbidden_webhook_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+pub fn validate_webhook_url(raw: &str) -> Result<Url, String> {
+    let parsed = Url::parse(raw.trim()).map_err(|_| "URL de webhook inválida.".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Webhook deve usar protocolo HTTPS.".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL de webhook sem host válido.".to_string())?;
+    let hl = host.to_lowercase();
+    if hl == "localhost" || hl.ends_with(".local") || hl.ends_with(".internal") {
+        return Err("Host interno/localhost não permitido para webhook.".into());
+    }
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        if is_forbidden_webhook_ip(ip) {
+            return Err("Endereço IP privado/loopback não permitido para webhook.".into());
+        }
+    }
+    Ok(parsed)
+}
+
+fn is_discord_webhook(parsed: &Url) -> bool {
+    parsed.host_str().is_some_and(|h| {
+        let hl = h.to_lowercase();
+        hl == "discord.com"
+            || hl.ends_with(".discord.com")
+            || hl == "discordapp.com"
+            || hl.ends_with(".discordapp.com")
+    })
+}
+
+fn truncate_chars(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let end = floor_char_boundary(s, max_bytes.saturating_sub(3));
+    format!("{}...", &s[..end])
+}
 
 fn fast_webhook_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(6))
         .connect_timeout(Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("Troia-AppSec/0.1")
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .expect("Failed to build webhook HTTP client")
 }
 
 pub async fn dispatch_webhook_payload(webhook_url: &str, payload: Value) -> Result<(), String> {
@@ -17,9 +79,10 @@ pub async fn dispatch_webhook_payload(webhook_url: &str, payload: Value) -> Resu
     if url.is_empty() {
         return Ok(());
     }
+    let parsed = validate_webhook_url(url)?;
     let client = fast_webhook_client();
     let resp = client
-        .post(url)
+        .post(parsed)
         .json(&payload)
         .send()
         .await
@@ -36,7 +99,8 @@ pub async fn dispatch_webhook(webhook_url: &str, message: &str) -> Result<(), St
     if url.is_empty() {
         return Ok(());
     }
-    let payload = if url.contains("discord.com/api/webhooks") || url.contains("discordapp.com") {
+    let parsed = validate_webhook_url(url)?;
+    let payload = if is_discord_webhook(&parsed) {
         json!({
             "username": "Troia AppSec",
             "embeds": [{
@@ -63,7 +127,8 @@ pub async fn dispatch_scan_webhook(
         return Ok(());
     }
 
-    let payload = if url.contains("discord.com/api/webhooks") || url.contains("discordapp.com") {
+    let parsed = validate_webhook_url(url)?;
+    let payload = if is_discord_webhook(&parsed) {
         let (title, color, status_text, action_label) = if summary.critical_count > 0 {
             (
                 format!("Alerta Crítico — {}", summary.asset_name),
@@ -97,20 +162,32 @@ pub async fn dispatch_scan_webhook(
         ];
 
         if !summary.tech_stack.is_empty() {
+            let stack_val = truncate_chars(
+                &summary
+                    .tech_stack
+                    .iter()
+                    .map(|s| format!("`{}`", s))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                1024,
+            );
             fields.push(json!({
                 "name": "Stack Detectada",
-                "value": summary.tech_stack.iter().map(|s| format!("`{}`", s)).collect::<Vec<_>>().join(" "),
+                "value": stack_val,
                 "inline": false
             }));
         }
 
         if !summary.top_findings.is_empty() {
-            let list = summary
-                .top_findings
-                .iter()
-                .map(|t| format!("• {}", t))
-                .collect::<Vec<_>>()
-                .join("\n");
+            let list = truncate_chars(
+                &summary
+                    .top_findings
+                    .iter()
+                    .map(|t| format!("• {}", t))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                1024,
+            );
             fields.push(json!({
                 "name": "Principais Achados",
                 "value": list,
@@ -121,7 +198,7 @@ pub async fn dispatch_scan_webhook(
         json!({
             "username": "Troia AppSec",
             "embeds": [{
-                "title": title,
+                "title": truncate_chars(&title, 256),
                 "description": status_text,
                 "color": color,
                 "fields": fields,

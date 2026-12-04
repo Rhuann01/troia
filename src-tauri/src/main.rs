@@ -12,7 +12,7 @@ use troia_core::models::{
     Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem,
     PentestCheckResult, RouteRecord, SavedReport, ScanRecord, ScanRunSummary, ToolStatus,
 };
-use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook};
+use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook, validate_webhook_url};
 use troia_core::orchestrator::{
     persist_scan_results, persist_scan_results_full, persist_scan_results_with_routes,
     run_audit_for_asset, run_audit_with_progress,
@@ -40,8 +40,31 @@ fn list_assets(state: State<AppState>) -> Result<Vec<Asset>, String> {
     db.list_assets().map_err(|e| e.to_string())
 }
 
+fn validate_asset_input(input: &CreateAssetInput) -> Result<(), String> {
+    if input.name.trim().is_empty() {
+        return Err("Nome do asset é obrigatório.".into());
+    }
+    if !matches!(input.scan_profile.as_str(), "passive_prod" | "active_local") {
+        return Err("scan_profile deve ser 'passive_prod' ou 'active_local'.".into());
+    }
+    let has_url = input
+        .prod_url
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || input
+            .local_url
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty());
+    let has_wl = input.whitelist.iter().any(|w| !w.trim().is_empty());
+    if has_url && !has_wl {
+        return Err("Informe ao menos um domínio na whitelist quando houver URL.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn create_asset(state: State<AppState>, input: CreateAssetInput) -> Result<Asset, String> {
+    validate_asset_input(&input)?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.create_asset(input).map_err(|e| e.to_string())
 }
@@ -58,6 +81,7 @@ fn update_asset(
     id: String,
     input: CreateAssetInput,
 ) -> Result<Asset, String> {
+    validate_asset_input(&input)?;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.update_asset(&id, input).map_err(|e| e.to_string())
 }
@@ -130,9 +154,8 @@ fn get_mcp_info() -> McpInfo {
         .and_then(|p| p.parent().map(|dir| dir.join("troia-mcp")))
         .filter(|p| p.exists())
         .map(|p| p.display().to_string())
-        .unwrap_or_else(|| {
-            "/home/rhuann/Documentos/Projetos/Troia/target/debug/troia-mcp".to_string()
-        });
+        .or_else(|| troia_core::tools::resolve_binary_path("troia-mcp"))
+        .unwrap_or_else(|| "troia-mcp".to_string());
     McpInfo {
         binary_path,
         db_path,
@@ -175,10 +198,42 @@ async fn run_scan(
     let effective_profile = profile
         .clone()
         .unwrap_or_else(|| asset.scan_profile.clone());
+    if !matches!(effective_profile.as_str(), "passive_prod" | "active_local") {
+        return Err(format!("Perfil de scan inválido: '{}'.", effective_profile));
+    }
+    if asset.scan_profile == "passive_prod"
+        && effective_profile == "active_local"
+        && asset.local_url.is_none()
+    {
+        return Err(
+            "Não é permitido escalar um asset 'passive_prod' para 'active_local' sem 'local_url'."
+                .into(),
+        );
+    }
+
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    if let Ok(mut map) = state.cancellations.lock() {
+    {
+        let mut map = state.cancellations.lock().map_err(|e| e.to_string())?;
+        if map.contains_key(&asset.id) {
+            return Err("Já existe um scan em andamento para este asset.".into());
+        }
         map.insert(asset.id.clone(), cancel_flag.clone());
     }
+    struct CancelGuard<'a> {
+        map: &'a Mutex<HashMap<String, Arc<AtomicBool>>>,
+        asset_id: String,
+    }
+    impl Drop for CancelGuard<'_> {
+        fn drop(&mut self) {
+            if let Ok(mut map) = self.map.lock() {
+                map.remove(&self.asset_id);
+            }
+        }
+    }
+    let _cancel_guard = CancelGuard {
+        map: &state.cancellations,
+        asset_id: asset.id.clone(),
+    };
 
     let _ = app.emit(
         "troia://scan-progress",
@@ -208,10 +263,6 @@ async fn run_scan(
         },
     )
     .await;
-
-    if let Ok(mut map) = state.cancellations.lock() {
-        map.remove(&asset.id);
-    }
 
     let (findings, routes, tech_stack) = scan_res.map_err(|e| e.to_string())?;
 
@@ -307,6 +358,9 @@ async fn retest_finding(state: State<'_, AppState>, finding_id: String) -> Resul
         let a = db.get_asset(&f.asset_id).map_err(|e| e.to_string())?;
         (f, a)
     };
+    if finding.tool == "har_replay" {
+        return Err("Achados de har_replay exigem re-importação de um novo arquivo .har.".into());
+    }
 
     let include_external = !finding.tool.starts_with("troia-");
     let new_findings = run_audit_for_asset(&asset, None, include_external)
@@ -317,7 +371,8 @@ async fn retest_finding(state: State<'_, AppState>, finding_id: String) -> Resul
         .iter()
         .any(|f| f.fingerprint == finding.fingerprint);
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let _ = persist_scan_results(&db, &asset, &asset.scan_profile, &new_findings);
+    persist_scan_results(&db, &asset, &asset.scan_profile, &new_findings)
+        .map_err(|e| e.to_string())?;
     if !still_present {
         db.update_finding_status(&finding_id, "fixed")
             .map_err(|e| e.to_string())?;
@@ -329,7 +384,7 @@ async fn retest_finding(state: State<'_, AppState>, finding_id: String) -> Resul
 fn cancel_scan(state: State<AppState>, asset_id: String) -> Result<(), String> {
     if let Ok(map) = state.cancellations.lock() {
         if let Some(flag) = map.get(&asset_id) {
-            flag.store(true, Ordering::Relaxed);
+            flag.store(true, Ordering::Release);
         }
     }
     Ok(())
@@ -347,10 +402,16 @@ async fn import_har(
     asset_id: String,
     har_json: String,
 ) -> Result<ScanRunSummary, String> {
+    if har_json.len() > 25 * 1024 * 1024 {
+        return Err("Arquivo HAR excede o limite de 25 MB.".into());
+    }
     let asset = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.get_asset(&asset_id).map_err(|e| e.to_string())?
     };
+    if asset.whitelist.is_empty() {
+        return Err("Asset precisa ter whitelist configurada para importar .har.".into());
+    }
     let (findings, routes) = replay_har_entries(&har_json, &asset).await;
     let db = state.db.lock().map_err(|e| e.to_string())?;
     persist_scan_results_with_routes(&db, &asset, "har_replay", &findings, &routes)
@@ -377,13 +438,33 @@ fn slugify_name(name: &str) -> String {
     }
 }
 
+struct ReportPayload {
+    asset_name: String,
+    format: String,
+    ext: String,
+    content: String,
+    findings_count: i64,
+    routes_count: i64,
+}
+
 fn build_report_payload(
     db: &Database,
     asset_id: Option<&str>,
     format: &str,
-) -> Result<(String, String, String, i64, i64), String> {
+) -> Result<ReportPayload, String> {
     let all_assets = db.list_assets().map_err(|e| e.to_string())?;
-    let target_asset = asset_id.and_then(|id| all_assets.iter().find(|a| a.id == id).cloned());
+    let total_assets_count = all_assets.len() as i64;
+    let target_asset = match asset_id {
+        Some(id) => {
+            let found = all_assets
+                .iter()
+                .find(|a| a.id == id)
+                .cloned()
+                .ok_or_else(|| format!("Asset '{}' não encontrado.", id))?;
+            Some(found)
+        }
+        None => None,
+    };
     let asset_name = target_asset
         .as_ref()
         .map(|a| a.name.clone())
@@ -392,7 +473,7 @@ fn build_report_payload(
     let mut findings = db
         .list_findings(None, None, None)
         .map_err(|e| e.to_string())?;
-    let mut routes = db.list_discovered_routes().unwrap_or_default();
+    let mut routes = db.list_discovered_routes().map_err(|e| e.to_string())?;
     if let Some(aid) = asset_id {
         findings.retain(|f| f.asset_id == aid);
         routes.retain(|r| r.asset_id == aid);
@@ -414,9 +495,7 @@ fn build_report_payload(
         assets_count: if target_asset.is_some() {
             1
         } else {
-            db.get_dashboard_stats()
-                .map(|s| s.assets_count)
-                .unwrap_or(0)
+            total_assets_count
         },
         unread_notifications: 0,
     };
@@ -435,13 +514,14 @@ fn build_report_payload(
         ),
     };
 
-    Ok((
+    Ok(ReportPayload {
         asset_name,
-        norm_fmt.to_string(),
-        format!("{}::{}", ext, content),
-        findings.len() as i64,
-        routes.len() as i64,
-    ))
+        format: norm_fmt.to_string(),
+        ext: ext.to_string(),
+        content,
+        findings_count: findings.len() as i64,
+        routes_count: routes.len() as i64,
+    })
 }
 
 #[tauri::command]
@@ -453,24 +533,24 @@ fn delete_findings(state: State<AppState>, ids: Vec<String>) -> Result<usize, St
 #[tauri::command]
 fn generate_and_save_report(
     state: State<AppState>,
-    asset_id: Option<String>,
     format: String,
+    asset_id: Option<String>,
 ) -> Result<SavedReport, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let (asset_name, norm_fmt, ext_and_content, f_count, r_count) =
-        build_report_payload(&db, asset_id.as_deref(), &format)?;
-    let (_, content) = ext_and_content
-        .split_once("::")
-        .unwrap_or(("md", &ext_and_content));
-    let title = format!("Relatório {} ({})", asset_name, norm_fmt.to_uppercase());
+    let payload = build_report_payload(&db, asset_id.as_deref(), &format)?;
+    let title = format!(
+        "Relatório {} ({})",
+        payload.asset_name,
+        payload.format.to_uppercase()
+    );
     db.save_report(
         asset_id.as_deref(),
-        &asset_name,
+        &payload.asset_name,
         &title,
-        &norm_fmt,
-        content,
-        f_count,
-        r_count,
+        &payload.format,
+        &payload.content,
+        payload.findings_count,
+        payload.routes_count,
     )
     .map_err(|e| e.to_string())
 }
@@ -507,12 +587,14 @@ async fn download_report_as(
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let slug = slugify_name(&report.asset_name);
-    let default_dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
+    let default_dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Diretório de Downloads/Home indisponível.".to_string())?;
     let default_path = default_dir.join(format!("troia-report-{}-{}.{}", slug, ts, ext));
     let default_str = default_path.display().to_string();
 
     let chosen_path = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
-        if let Ok(out) = std::process::Command::new("zenity")
+        let out = std::process::Command::new("zenity")
             .args([
                 "--file-selection",
                 "--save",
@@ -521,20 +603,20 @@ async fn download_report_as(
                 &format!("--filename={}", default_str),
             ])
             .output()
-        {
-            if out.status.success() {
-                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                if !p.is_empty() {
-                    return Ok(Some(p));
-                }
+            .map_err(|e| format!("Falha ao abrir seletor de arquivo (zenity): {}", e))?;
+
+        if out.status.success() {
+            let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if p.is_empty() {
+                Ok(None)
             } else {
-                // User cancelled dialog (code 1) vs zenity missing
-                if out.status.code() == Some(1) {
-                    return Ok(None);
-                }
+                Ok(Some(p))
             }
+        } else if out.status.code() == Some(1) {
+            Ok(None)
+        } else {
+            Err("Seletor de arquivo (zenity) encerrou com erro.".into())
         }
-        Ok(Some(default_str))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -543,7 +625,9 @@ async fn download_report_as(
         return Ok(None);
     };
 
-    std::fs::write(&target_path, report.content).map_err(|e| e.to_string())?;
+    tokio::fs::write(&target_path, report.content)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(Some(target_path))
 }
 
@@ -586,31 +670,34 @@ fn export_report_file(
     asset_id: Option<String>,
 ) -> Result<String, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    let (asset_name, norm_fmt, ext_and_content, f_count, r_count) =
-        build_report_payload(&db, asset_id.as_deref(), &format)?;
-    let (ext, content) = ext_and_content
-        .split_once("::")
-        .unwrap_or(("md", &ext_and_content));
+    let payload = build_report_payload(&db, asset_id.as_deref(), &format)?;
 
-    let title = format!("Relatório {} ({})", asset_name, norm_fmt.to_uppercase());
-    let _ = db.save_report(
-        asset_id.as_deref(),
-        &asset_name,
-        &title,
-        &norm_fmt,
-        content,
-        f_count,
-        r_count,
+    let title = format!(
+        "Relatório {} ({})",
+        payload.asset_name,
+        payload.format.to_uppercase()
     );
+    db.save_report(
+        asset_id.as_deref(),
+        &payload.asset_name,
+        &title,
+        &payload.format,
+        &payload.content,
+        payload.findings_count,
+        payload.routes_count,
+    )
+    .map_err(|e| e.to_string())?;
 
-    let dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
+    let dir = dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .ok_or_else(|| "Diretório de Downloads/Home indisponível.".to_string())?;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis())
         .unwrap_or(0);
-    let slug = slugify_name(&asset_name);
-    let path = dir.join(format!("troia-report-{}-{}.{}", slug, ts, ext));
-    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    let slug = slugify_name(&payload.asset_name);
+    let path = dir.join(format!("troia-report-{}-{}.{}", slug, ts, payload.ext));
+    std::fs::write(&path, payload.content).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
 
@@ -625,8 +712,12 @@ fn get_webhook_url(state: State<AppState>) -> Result<String, String> {
 
 #[tauri::command]
 fn save_webhook_url(state: State<AppState>, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.is_empty() {
+        validate_webhook_url(trimmed)?;
+    }
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting("webhook_url", url.trim())
+    db.set_setting("webhook_url", trimmed)
         .map_err(|e| e.to_string())
 }
 
@@ -652,7 +743,9 @@ async fn install_tool(state: State<'_, AppState>, tool_id: String) -> Result<Str
 
 fn main() {
     #[cfg(target_os = "linux")]
-    std::env::set_var("GDK_BACKEND", "x11");
+    if std::env::var_os("GDK_BACKEND").is_none() {
+        std::env::set_var("GDK_BACKEND", "x11");
+    }
 
     let db_path = Database::default_path();
     let db = Database::open(&db_path).expect("Failed to initialize Troia SQLite database");

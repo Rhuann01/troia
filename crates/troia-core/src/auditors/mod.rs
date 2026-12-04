@@ -46,28 +46,99 @@ pub fn make_fingerprint(parts: &[&str]) -> String {
 }
 
 pub fn is_url_in_whitelist(raw_url: &str, asset: &Asset) -> bool {
-    if asset.whitelist.is_empty() {
-        return true;
-    }
     let Ok(parsed) = Url::parse(raw_url) else {
         return false;
     };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    let host_lower = host.to_lowercase();
-    asset.whitelist.iter().any(|allowed| {
-        let a = allowed.trim().to_lowercase();
-        host_lower == a || host_lower.ends_with(&format!(".{}", a))
-    })
+    let host_lower = host.trim_end_matches('.').to_lowercase();
+    if host_lower.is_empty() {
+        return false;
+    }
+    let normalized_whitelist: Vec<String> = asset
+        .whitelist
+        .iter()
+        .map(|s| {
+            s.trim()
+                .trim_start_matches("*.")
+                .trim_end_matches('.')
+                .to_lowercase()
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if normalized_whitelist.is_empty() {
+        return false;
+    }
+
+    normalized_whitelist
+        .iter()
+        .any(|allowed| host_lower == *allowed || host_lower.ends_with(&format!(".{}", allowed)))
+}
+
+pub fn floor_char_boundary(s: &str, max_bytes: usize) -> usize {
+    let mut idx = max_bytes.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
 }
 
 pub fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("Troia-AppSec/0.1 (Authorized Security Audit)")
         .build()
-        .unwrap_or_else(|_| reqwest::Client::new())
+        .expect("Failed to build default HTTP client")
+}
+
+pub fn build_http_client_for_asset(asset: &Asset) -> reqwest::Client {
+    let asset_clone = asset.clone();
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.stop();
+        }
+        let target_url = attempt.url().as_str();
+        if !is_url_in_whitelist(target_url, &asset_clone) {
+            return attempt.stop();
+        }
+        if let Some(prev) = attempt.previous().last() {
+            if prev.host_str() != attempt.url().host_str() {
+                return attempt.stop();
+            }
+        }
+        attempt.follow()
+    });
+
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(policy)
+        .user_agent("Troia-AppSec/0.1 (Authorized Security Audit)")
+        .build()
+        .unwrap_or_else(|_| build_http_client())
+}
+
+pub async fn read_body_limited(mut resp: reqwest::Response, max_bytes: usize) -> String {
+    let mut buf: Vec<u8> = Vec::with_capacity(max_bytes.min(16 * 1024));
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remaining = max_bytes.saturating_sub(buf.len());
+        if remaining == 0 {
+            break;
+        }
+        let take = chunk.len().min(remaining);
+        buf.extend_from_slice(&chunk[..take]);
+        if buf.len() >= max_bytes {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 pub fn mask_secret(val: &str) -> String {
@@ -135,9 +206,16 @@ mod tests {
     }
 
     #[test]
-    fn test_is_url_in_whitelist_allows_all_when_empty() {
+    fn test_is_url_in_whitelist_fails_closed_when_empty() {
         let asset = sample_asset(vec![]);
-        assert!(is_url_in_whitelist("https://anything.example.org/", &asset));
+        assert!(!is_url_in_whitelist(
+            "https://anything.example.org/",
+            &asset
+        ));
+        assert!(!is_url_in_whitelist(
+            "file:///etc/passwd",
+            &sample_asset(vec!["example.com"])
+        ));
     }
 
     #[test]

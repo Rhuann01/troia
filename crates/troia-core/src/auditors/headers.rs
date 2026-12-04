@@ -1,4 +1,7 @@
-use super::{build_http_client, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use super::{
+    build_http_client, make_fingerprint, mask_secret, read_body_limited, DiscoveredEvidence,
+    DiscoveredFinding,
+};
 use reqwest::Url;
 use serde_json::json;
 
@@ -108,10 +111,15 @@ pub async fn audit_headers_and_exposed_files(
 
         // Missing key security headers
         let mut missing = Vec::new();
-        if !headers.contains_key("content-security-policy") {
+        let csp_val = headers
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let has_frame_ancestors = csp_val.to_lowercase().contains("frame-ancestors");
+        if csp_val.is_empty() {
             missing.push("Content-Security-Policy");
         }
-        if !headers.contains_key("x-frame-options") {
+        if !headers.contains_key("x-frame-options") && !has_frame_ancestors {
             missing.push("X-Frame-Options");
         }
         if !headers.contains_key("x-content-type-options") {
@@ -147,28 +155,41 @@ pub async fn audit_headers_and_exposed_files(
         // Insecure Set-Cookie flags
         for cookie in headers.get_all("set-cookie") {
             if let Ok(c_str) = cookie.to_str() {
+                let cookie_name = c_str.split('=').next().unwrap_or("").trim().to_lowercase();
+                let is_sensitive_cookie = ["session", "token", "auth", "sid", "jwt"]
+                    .iter()
+                    .any(|kw| cookie_name.contains(kw));
                 let lower = c_str.to_lowercase();
-                if (lower.contains("session") || lower.contains("token") || lower.contains("auth"))
-                    && (!lower.contains("httponly") || !lower.contains("samesite"))
+                let missing_secure = base.starts_with("https://") && !lower.contains("secure");
+                if is_sensitive_cookie
+                    && (!lower.contains("httponly")
+                        || !lower.contains("samesite")
+                        || missing_secure)
                 {
+                    let masked_cookie = if let Some((nv, attrs)) = c_str.split_once(';') {
+                        let name = nv.split('=').next().unwrap_or("cookie").trim();
+                        format!("{}=***; {}", name, attrs.trim())
+                    } else {
+                        let name = c_str.split('=').next().unwrap_or("cookie").trim();
+                        format!("{}=***", name)
+                    };
                     findings.push(DiscoveredFinding {
-                        title: "Session Cookie Missing HttpOnly / SameSite Flags".into(),
-                        description: "Cookie de autenticação/sessão emitido sem flags HttpOnly ou SameSite, facilitando roubo via XSS ou CSRF.".into(),
+                        title: "Session Cookie Missing HttpOnly / Secure / SameSite Flags".into(),
+                        description: "Cookie de autenticação/sessão emitido sem flags HttpOnly, Secure ou SameSite, facilitando roubo via XSS ou CSRF.".into(),
                         category: "Session & Auth".into(),
                         severity: "medium".into(),
                         tool: "troia-headers".into(),
                         target: base.into(),
                         file_location: None,
                         remediation: Some("Configure os cookies de sessão com HttpOnly; Secure; SameSite=Lax (ou Strict).".into()),
-                        fingerprint: make_fingerprint(&["insecure-cookie", base]),
+                        fingerprint: make_fingerprint(&["insecure-cookie", base, &cookie_name]),
                         evidences: vec![DiscoveredEvidence {
                             kind: "http_headers".into(),
-                            summary: "Set-Cookie sem HttpOnly/SameSite".into(),
-                            payload_json: json!({ "set_cookie": c_str }).to_string(),
+                            summary: "Set-Cookie sem HttpOnly/Secure/SameSite".into(),
+                            payload_json: json!({ "set_cookie": masked_cookie }).to_string(),
                             masked: true,
                         }],
                     });
-                    break;
                 }
             }
         }
@@ -227,7 +248,8 @@ pub async fn audit_headers_and_exposed_files(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("")
                     .to_string();
-                if let Ok(body) = resp.text().await {
+                let body = read_body_limited(resp, 256 * 1024).await;
+                if !body.is_empty() {
                     let is_exposed = if *path == "/.env" {
                         is_valid_env_response(&content_type, &body)
                     } else {
@@ -238,6 +260,21 @@ pub async fn audit_headers_and_exposed_files(
                             && !trimmed_lower.starts_with("<html")
                     };
                     if is_exposed {
+                        let preview = if *path == "/.env" {
+                            body.lines()
+                                .take(6)
+                                .map(|line| {
+                                    if let Some((k, v)) = line.split_once('=') {
+                                        format!("{}={}", k.trim(), mask_secret(v.trim()))
+                                    } else {
+                                        line.to_string()
+                                    }
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        } else {
+                            body.chars().take(240).collect::<String>()
+                        };
                         findings.push(DiscoveredFinding {
                             title: (*title).into(),
                             description: format!(
@@ -259,7 +296,7 @@ pub async fn audit_headers_and_exposed_files(
                                 summary: format!("HTTP 200 em {}", path),
                                 payload_json: json!({
                                     "url": url,
-                                    "preview": body.chars().take(240).collect::<String>()
+                                    "preview": preview
                                 }).to_string(),
                                 masked: true,
                             }],

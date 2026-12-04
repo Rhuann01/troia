@@ -1,8 +1,30 @@
-use super::{build_http_client, is_url_in_whitelist};
+use super::{
+    build_http_client, build_http_client_for_asset, is_url_in_whitelist, read_body_limited,
+};
 use crate::models::{Asset, PentestCheckResult, RouteRecord};
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::time::Instant;
+
+fn resolve_target_url(
+    asset: &Asset,
+    base: &str,
+    custom_path: Option<&str>,
+) -> Result<String, String> {
+    if let Some(cp) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let url = if cp.starts_with("http://") || cp.starts_with("https://") {
+            cp.to_string()
+        } else {
+            format!("{}/{}", base, cp.trim_start_matches('/'))
+        };
+        if !is_url_in_whitelist(&url, asset) {
+            return Err(format!("URL '{}' está fora da whitelist do asset.", url));
+        }
+        Ok(url)
+    } else {
+        Ok(base.to_string())
+    }
+}
 
 fn pick_base_url(asset: &Asset) -> Option<String> {
     asset
@@ -33,7 +55,22 @@ fn collect_headers(resp: &reqwest::Response) -> Vec<String> {
     resp.headers()
         .iter()
         .filter(|(k, _)| interesting.contains(&k.as_str().to_lowercase().as_str()))
-        .filter_map(|(k, v)| v.to_str().ok().map(|vs| format!("{}: {}", k, vs)))
+        .filter_map(|(k, v)| {
+            v.to_str().ok().map(|vs| {
+                if k.as_str().eq_ignore_ascii_case("set-cookie") {
+                    let masked = if let Some((nv, attrs)) = vs.split_once(';') {
+                        let name = nv.split('=').next().unwrap_or("cookie").trim();
+                        format!("{}=***; {}", name, attrs.trim())
+                    } else {
+                        let name = vs.split('=').next().unwrap_or("cookie").trim();
+                        format!("{}=***", name)
+                    };
+                    format!("{}: {}", k, masked)
+                } else {
+                    format!("{}: {}", k, vs)
+                }
+            })
+        })
         .collect()
 }
 
@@ -51,7 +88,13 @@ pub async fn run_pentest_vector(
         return Err(format!("URL '{}' está fora da whitelist do asset.", base));
     }
 
-    let client = build_http_client();
+    if asset.scan_profile != "active_local" {
+        return Err(
+            "Pentest Lab requer que o asset esteja configurado com perfil 'active_local'.".into(),
+        );
+    }
+
+    let client = build_http_client_for_asset(asset);
     let mut results = Vec::new();
 
     match vector {
@@ -69,13 +112,8 @@ pub async fn run_pentest_vector(
                 .take(8)
                 .collect();
 
-            if let Some(cp) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
-                let url = if cp.starts_with("http") {
-                    cp.to_string()
-                } else {
-                    format!("{}/{}", base, cp.trim_start_matches('/'))
-                };
-                if is_url_in_whitelist(&url, asset) {
+            if let Ok(url) = resolve_target_url(asset, &base, custom_path) {
+                if custom_path.is_some_and(|s| !s.trim().is_empty()) {
                     targets.insert(0, url);
                 }
             }
@@ -255,9 +293,16 @@ pub async fn run_pentest_vector(
                     let latency_ms = start.elapsed().as_millis() as u64;
                     let status = resp.status().as_u16() as i64;
                     let hdrs = collect_headers(&resp);
-                    let body = resp.text().await.unwrap_or_default();
-                    let open_gql =
-                        status == 200 && body.contains("__schema") && body.contains("types");
+                    let body = read_body_limited(resp, 256 * 1024).await;
+                    let open_gql = status == 200
+                        && serde_json::from_str::<Value>(&body)
+                            .ok()
+                            .and_then(|v| {
+                                v.pointer("/data/__schema/types")
+                                    .and_then(|t| t.as_array())
+                                    .map(|a| !a.is_empty())
+                            })
+                            .unwrap_or(false);
                     results.push(PentestCheckResult {
                         vector: "db_graphql".into(),
                         title: if open_gql {
@@ -323,22 +368,37 @@ pub async fn run_pentest_vector(
             }
         }
         "headers_ratelimit" => {
+            let target = resolve_target_url(asset, &base, custom_path)?;
+            let mut handles = Vec::with_capacity(8);
+            for _ in 0..8 {
+                let c = client.clone();
+                let u = target.clone();
+                handles.push(tokio::spawn(async move {
+                    let start = Instant::now();
+                    let res = c.head(&u).send().await;
+                    (start.elapsed().as_millis() as u64, res)
+                }));
+            }
             let mut statuses = Vec::new();
             let mut latencies = Vec::new();
             let mut last_headers = Vec::new();
-            for _ in 0..8 {
-                let start = Instant::now();
-                if let Ok(resp) = client.head(&base).send().await {
-                    latencies.push(start.elapsed().as_millis() as u64);
+            for h in handles {
+                if let Ok((lat, Ok(resp))) = h.await {
+                    latencies.push(lat);
                     statuses.push(resp.status().as_u16().to_string());
                     last_headers = collect_headers(&resp);
                 }
             }
-            let avg_ms = if latencies.is_empty() {
-                0
-            } else {
-                latencies.iter().sum::<u64>() / latencies.len() as u64
-            };
+            if statuses.is_empty() {
+                return Err(format!(
+                    "Alvo '{}' inacessível (erro de rede ou timeout).",
+                    target
+                ));
+            }
+            if let Ok(get_resp) = client.get(&target).send().await {
+                last_headers = collect_headers(&get_resp);
+            }
+            let avg_ms = latencies.iter().sum::<u64>() / latencies.len() as u64;
             let has_rl_header = last_headers.iter().any(|h| {
                 h.to_lowercase().contains("ratelimit") || h.to_lowercase().contains("retry-after")
             });
@@ -346,14 +406,16 @@ pub async fn run_pentest_vector(
             let has_csp = last_headers
                 .iter()
                 .any(|h| h.to_lowercase().starts_with("content-security-policy:"));
-            let has_hsts = last_headers
-                .iter()
-                .any(|h| h.to_lowercase().starts_with("strict-transport-security:"));
+            let is_https = target.starts_with("https://");
+            let has_hsts = !is_https
+                || last_headers
+                    .iter()
+                    .any(|h| h.to_lowercase().starts_with("strict-transport-security:"));
 
             results.push(PentestCheckResult {
                 vector: "headers_ratelimit".into(),
                 title: "Burst Controlado (8x HEAD) + Headers de Defesa".into(),
-                target_url: base,
+                target_url: target,
                 status_code: statuses.last().and_then(|s| s.parse().ok()).unwrap_or(0),
                 latency_ms: avg_ms,
                 vulnerable: !has_csp || !has_hsts || (!has_rl_header && !hit_429),
@@ -363,7 +425,7 @@ pub async fn run_pentest_vector(
                     statuses.join(", "),
                     if has_rl_header || hit_429 { "Presente" } else { "Não observado" },
                     if has_csp { "Sim" } else { "Ausente" },
-                    if has_hsts { "Sim" } else { "Ausente" }
+                    if !is_https { "N/A (HTTP)" } else if has_hsts { "Sim" } else { "Ausente" }
                 ),
                 impact_explanation: "Ausência de CSP/HSTS facilita Clickjacking/XSS e sem Rate-Limit endpoints de login/IA ficam sujeitos a brute-force e abuso de custo.".into(),
                 recommendation: "Configure Content-Security-Policy, Strict-Transport-Security e rate-limiting (Cloudflare/Nginx/Upstash) nas rotas sensíveis.".into(),
@@ -430,10 +492,12 @@ pub async fn run_pentest_vector(
                 ("/graphiql", "graphiql", "Console GraphiQL aberto"),
                 ("/phpinfo.php", "php version", "phpinfo.php exposto"),
             ];
+            let mut any_success = false;
             for (path, marker, label) in checks {
                 let url = format!("{}{}", base, path);
                 let start = Instant::now();
                 if let Ok(resp) = client.get(&url).send().await {
+                    any_success = true;
                     let latency_ms = start.elapsed().as_millis() as u64;
                     let status = resp.status().as_u16() as i64;
                     let ct = resp
@@ -443,25 +507,27 @@ pub async fn run_pentest_vector(
                         .unwrap_or("")
                         .to_lowercase();
                     let hdrs = collect_headers(&resp);
-                    let body = resp.text().await.unwrap_or_default();
+                    let body = read_body_limited(resp, 128 * 1024).await;
                     let bl = body.to_lowercase();
+                    let trimmed_bl = bl.trim_start();
+                    let is_html = ct.contains("text/html")
+                        || trimmed_bl.starts_with("<!doctype")
+                        || trimmed_bl.starts_with("<html");
 
                     let is_real_hit = if path == "/.env" {
                         status == 200
-                            && !ct.contains("text/html")
-                            && !bl.trim_start().starts_with("<!doctype")
-                            && !bl.trim_start().starts_with("<html")
+                            && !is_html
                             && body.lines().any(|l| {
                                 let t = l.trim();
                                 !t.starts_with('#')
                                     && t.contains('=')
-                                    && t.split('=')
-                                        .next()
-                                        .unwrap_or("")
-                                        .chars()
-                                        .all(|c| c.is_ascii_uppercase() || c == '_')
+                                    && t.split('=').next().unwrap_or("").chars().all(|c| {
+                                        c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'
+                                    })
                                     && t.split('=').next().unwrap_or("").len() >= 3
                             })
+                    } else if path == "/.git/HEAD" {
+                        status == 200 && !is_html && bl.contains(marker)
                     } else {
                         status == 200 && bl.contains(marker)
                     };
@@ -485,6 +551,12 @@ pub async fn run_pentest_vector(
                 }
             }
             if results.is_empty() {
+                if !any_success {
+                    return Err(format!(
+                        "Alvo '{}' inacessível durante verificação de dev_leftovers.",
+                        base
+                    ));
+                }
                 results.push(PentestCheckResult {
                     vector: "dev_leftovers".into(),
                     title: "Nenhum artefato clássico de dev exposto".into(),
@@ -502,8 +574,10 @@ pub async fn run_pentest_vector(
             }
         }
         "cookie_xray" => {
+            let target = resolve_target_url(asset, &base, custom_path)?;
+            let is_https = target.starts_with("https://");
             let start = Instant::now();
-            if let Ok(resp) = client.get(&base).send().await {
+            if let Ok(resp) = client.get(&target).send().await {
                 let latency_ms = start.elapsed().as_millis() as u64;
                 let status = resp.status().as_u16() as i64;
                 let hdrs = collect_headers(&resp);
@@ -517,14 +591,14 @@ pub async fn run_pentest_vector(
                 if cookies.is_empty() {
                     results.push(PentestCheckResult {
                         vector: "cookie_xray".into(),
-                        title: "Nenhum cookie Set-Cookie emitido na rota inicial".into(),
-                        target_url: base,
+                        title: "Nenhum cookie Set-Cookie emitido na rota testada".into(),
+                        target_url: target,
                         status_code: status,
                         latency_ms,
                         vulnerable: false,
                         severity: "info".into(),
-                        reaction_summary: "A página inicial não emitiu cookies de sessão (teste também sua rota de login em 'Rota Específica').".into(),
-                        impact_explanation: "Sem cookies emitidos na home, não há flags faltando neste endpoint.".into(),
+                        reaction_summary: "A rota testada não emitiu cookies de sessão (teste também sua rota de login em 'Rota Específica').".into(),
+                        impact_explanation: "Sem cookies emitidos nesta rota, não há flags faltando neste endpoint.".into(),
                         recommendation: "Garanta que cookies de sessão no login usem HttpOnly, Secure e SameSite=Lax/Strict.".into(),
                         headers_preview: hdrs,
                         latencies_ms: vec![latency_ms],
@@ -537,7 +611,7 @@ pub async fn run_pentest_vector(
                         if !cl.contains("httponly") {
                             missing.push("HttpOnly");
                         }
-                        if !cl.contains("secure") {
+                        if is_https && !cl.contains("secure") {
                             missing.push("Secure");
                         }
                         if !cl.contains("samesite") {
@@ -551,7 +625,7 @@ pub async fn run_pentest_vector(
                             } else {
                                 format!("Cookie '{}' bem protegido", name)
                             },
-                            target_url: base.clone(),
+                            target_url: target.clone(),
                             status_code: status,
                             latency_ms,
                             vulnerable: vuln,
@@ -570,18 +644,23 @@ pub async fn run_pentest_vector(
             }
         }
         "open_redirect" => {
+            let target = resolve_target_url(asset, &base, custom_path)?;
             let no_redirect_client = reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(5))
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
                 .unwrap_or_else(|_| build_http_client());
 
             let params = ["next", "redirect", "returnTo", "url"];
             let mut found = false;
+            let mut any_success = false;
+            let sep = if target.contains('?') { "&" } else { "?" };
             for p in params {
-                let url = format!("{}/?{}=https://example.com", base, p);
+                let url = format!("{}{}{}={}", target, sep, p, "https://example.com");
                 let start = Instant::now();
                 if let Ok(resp) = no_redirect_client.get(&url).send().await {
+                    any_success = true;
                     let latency_ms = start.elapsed().as_millis() as u64;
                     let status = resp.status().as_u16() as i64;
                     let loc = resp
@@ -589,8 +668,12 @@ pub async fn run_pentest_vector(
                         .get("location")
                         .and_then(|v| v.to_str().ok())
                         .unwrap_or("");
+                    let loc_lower = loc.trim().to_lowercase();
+                    let redirects_external = loc_lower.starts_with("https://example.com")
+                        || loc_lower.starts_with("http://example.com")
+                        || loc_lower.starts_with("//example.com");
                     let hdrs = collect_headers(&resp);
-                    if (300..400).contains(&status) && loc.starts_with("https://example.com") {
+                    if (300..400).contains(&status) && redirects_external {
                         found = true;
                         results.push(PentestCheckResult {
                             vector: "open_redirect".into(),
@@ -610,16 +693,22 @@ pub async fn run_pentest_vector(
                 }
             }
             if !found {
+                if !any_success {
+                    return Err(format!(
+                        "Alvo '{}' inacessível durante verificação de open_redirect.",
+                        target
+                    ));
+                }
                 results.push(PentestCheckResult {
                     vector: "open_redirect".into(),
                     title: "Sem Open Redirect nos parâmetros padrão".into(),
-                    target_url: base,
+                    target_url: target,
                     status_code: 200,
                     latency_ms: 0,
                     vulnerable: false,
                     severity: "info".into(),
                     reaction_summary: "Parâmetros ?next=, ?redirect=, ?returnTo= e ?url= não redirecionaram para domínio externo.".into(),
-                    impact_explanation: "O alvo não aceitou redirecionamento arbitrário na rota raiz.".into(),
+                    impact_explanation: "O alvo não aceitou redirecionamento arbitrário na rota testada.".into(),
                     recommendation: "Mantenha validação estrita de URLs de retorno nas rotas de login e OAuth.".into(),
                     headers_preview: vec![],
                     latencies_ms: vec![],
@@ -735,8 +824,15 @@ pub fn analyze_defacement_surface(
     if csp_lower.is_empty() {
         signals.push("CSP ausente (sem bloqueio de scripts/imagens externos)".to_string());
     } else {
-        if csp_lower.contains("'unsafe-inline'") || csp_lower.contains("script-src *") {
-            signals.push("CSP permissiva para scripts ('unsafe-inline' ou '*')".to_string());
+        let directives: Vec<&str> = csp_lower.split(';').map(str::trim).collect();
+        let script_dir = directives
+            .iter()
+            .find(|d| d.starts_with("script-src"))
+            .or_else(|| directives.iter().find(|d| d.starts_with("default-src")));
+        if let Some(dir) = script_dir {
+            if dir.contains("'unsafe-inline'") || dir.split_whitespace().any(|tok| tok == "*") {
+                signals.push("CSP permissiva para scripts ('unsafe-inline' ou '*')".to_string());
+            }
         }
         if csp_lower.contains("img-src *") {
             signals.push("CSP permite imagens de qualquer origem (img-src *)".to_string());
@@ -758,7 +854,10 @@ pub fn analyze_defacement_surface(
         ));
     }
 
-    // Count external <script src="http..."> tags missing Subresource Integrity (integrity=)
+    // Count cross-origin <script src="http..."> tags missing Subresource Integrity (integrity=)
+    let target_host = reqwest::Url::parse(target_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
     let mut scripts_no_sri = 0usize;
     let mut mixed_content = false;
     let is_https = target_url.starts_with("https://");
@@ -767,16 +866,26 @@ pub fn analyze_defacement_surface(
             continue;
         };
         let attrs = &chunk[..tag_end];
-        if (attrs.contains("src=\"http://")
-            || attrs.contains("src='http://")
-            || attrs.contains("src=\"https://")
-            || attrs.contains("src='https://"))
-            && !attrs.contains("integrity=")
-        {
-            scripts_no_sri += 1;
-        }
-        if is_https && (attrs.contains("src=\"http://") || attrs.contains("src='http://")) {
-            mixed_content = true;
+        let src_url = ["src=\"", "src='"].iter().find_map(|prefix| {
+            attrs.find(prefix).and_then(|pos| {
+                let rest = &attrs[pos + prefix.len()..];
+                let q = prefix.chars().last().unwrap_or('"');
+                rest.find(q).map(|end| &rest[..end])
+            })
+        });
+        if let Some(src) = src_url {
+            if src.starts_with("http://") || src.starts_with("https://") {
+                let src_host = reqwest::Url::parse(src)
+                    .ok()
+                    .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
+                let is_cross_origin = src_host.is_some() && src_host != target_host;
+                if is_cross_origin && !attrs.contains("integrity=") {
+                    scripts_no_sri += 1;
+                }
+                if is_https && src.starts_with("http://") {
+                    mixed_content = true;
+                }
+            }
         }
     }
     if scripts_no_sri > 0 {

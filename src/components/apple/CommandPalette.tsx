@@ -48,11 +48,27 @@ export function CommandPalette({
   onOpenLogs,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const { t } = useI18n();
 
   useEffect(() => {
-    if (open) setQuery("");
+    if (open) {
+      setQuery("");
+      setActiveIndex(0);
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
 
   const commands = useMemo<CommandItem[]>(
     () => [
@@ -118,8 +134,16 @@ export function CommandPalette({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") onClose();
-                  if (e.key === "Enter" && filtered[0]) {
-                    filtered[0].run();
+                  if (e.key === "ArrowDown" && filtered.length > 0) {
+                    e.preventDefault();
+                    setActiveIndex((i) => (i + 1) % filtered.length);
+                  }
+                  if (e.key === "ArrowUp" && filtered.length > 0) {
+                    e.preventDefault();
+                    setActiveIndex((i) => (i - 1 + filtered.length) % filtered.length);
+                  }
+                  if (e.key === "Enter" && filtered[activeIndex]) {
+                    filtered[activeIndex].run();
                     onClose();
                   }
                 }}
@@ -131,23 +155,33 @@ export function CommandPalette({
               </kbd>
             </div>
             <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
-              {filtered.map((cmd) => (
-                <button
-                  key={cmd.id}
-                  type="button"
-                  onClick={() => {
-                    cmd.run();
-                    onClose();
-                  }}
-                  className="apple-pressable w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-blue-500/12 text-left transition-colors"
-                >
-                  <span className="flex items-center gap-2.5 text-[13px] font-medium text-neutral-800 dark:text-neutral-100">
-                    {cmd.icon}
-                    <span>{cmd.label}</span>
-                  </span>
-                  <span className="text-[11px] text-neutral-400">{cmd.hint}</span>
-                </button>
-              ))}
+              {filtered.length === 0 ? (
+                <div className="py-6 text-center text-[12px] text-neutral-400">
+                  {t("palette.empty")}
+                </div>
+              ) : (
+                filtered.map((cmd, idx) => (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => {
+                      cmd.run();
+                      onClose();
+                    }}
+                    className={`apple-pressable w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition-colors ${
+                      idx === activeIndex
+                        ? "bg-blue-500/15"
+                        : "hover:bg-blue-500/12"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 text-[13px] font-medium text-neutral-800 dark:text-neutral-100">
+                      {cmd.icon}
+                      <span>{cmd.label}</span>
+                    </span>
+                    <span className="text-[11px] text-neutral-400">{cmd.hint}</span>
+                  </button>
+                ))
+              )}
             </div>
           </motion.div>
         </div>
