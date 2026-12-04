@@ -4,7 +4,7 @@
 
 # Troia · AppSec Studio
 
-**Automated Application Security Studio for Linux, powered by Rust, Tauri v2, React 19, and MCP.**
+**Local-first application security studio for Linux, built with Rust, Tauri v2, React 19, and MCP.**
 
 [![CI](https://github.com/Rhuann01/troia/actions/workflows/ci.yml/badge.svg)](https://github.com/Rhuann01/troia/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -18,12 +18,12 @@
 
 ## Overview
 
-**Troia** is a local-first Application Security (AppSec) desktop studio and **Model Context Protocol (MCP)** server designed for **beginner & intermediate pentesters, developers, and security engineers** to audit web apps, APIs, local repositories, and cloud backends from a single unified workspace.
+**Troia** is a local-first Application Security (AppSec) desktop app and **Model Context Protocol (MCP)** server for beginner and intermediate pentesters, developers, and security engineers. You can audit web apps, APIs, local repositories, and cloud backends from one workspace.
 
-- **Beginner-Friendly & Safe by Design:** Built-in domain `whitelist` guardrails, non-destructive `passive_prod` vs. `active_local` profiles, visual Pentest Lab checks, and bilingual UI (`English` & `Português (Brasil)`).
-- **Ready for Intermediate & Pro Workflows:** Fast native Rust engine, `.har` replay & IDOR testing, external scanner orchestration (`nuclei`, `semgrep`, `gitleaks`, `trivy`), SARIF/HTML/Markdown exports, and MCP integration for AI-assisted triage.
+- For beginners, Troia keeps tests bounded by an asset domain `whitelist`, separates non-intrusive `passive_prod` scans from `active_local` checks, provides visual Pentest Lab checks, and supports both `English` and `Português (Brasil)` in the UI.
+- For intermediate and advanced workflows, it pairs a fast Rust engine with `.har` replay, IDOR testing, external scanner orchestration (`nuclei`, `semgrep`, `gitleaks`, `trivy`), SARIF/HTML/Markdown exports, and MCP integration for AI-assisted triage.
 
-All business logic, SQLite persistence, native auditors, and scanner wrappers live in a shared Rust core (`crates/troia-core`), powering both the **Tauri desktop app** (`src-tauri`) and the **`troia-mcp` server** (`crates/troia-mcp`).
+All business logic, SQLite persistence, native auditors, and scanner wrappers live in `crates/troia-core`, which backs both the Tauri desktop app (`src-tauri`) and the `troia-mcp` server (`crates/troia-mcp`).
 
 ---
 
@@ -44,7 +44,7 @@ All business logic, SQLite persistence, native auditors, and scanner wrappers li
 
 ### 1. Asset & Whitelist Scope Guardrails
 - Register targets with `prod_url`, `local_url`, `local_path`, and test credentials (`auth_config` for User A / User B IDOR testing).
-- Strict **domain whitelist** enforcement: `troia-core` blocks any HTTP audit or Pentest Lab request outside the asset's authorized domains.
+- **Domain whitelist:** `troia-core` blocks any HTTP audit or Pentest Lab request outside the asset's registered domains.
 - Dual scan profiles: **`passive_prod`** (non-intrusive) and **`active_local`**.
 
 ### 2. Native Rust Auditors (`crates/troia-core`)
@@ -124,13 +124,13 @@ install -m 755 target/release/troia-mcp ~/.local/bin/troia-mcp
 
 ## Documentation & Community
 
-- **[Architecture Overview](docs/ARCHITECTURE.md)** — Workspace layout, native auditors, and security guardrails
-- **[MCP Server Guide](docs/MCP.md)** — Setup and reference for the 10 `troia-mcp` tools
-- **[Roadmap](ROADMAP.md)** — Planned milestones and upcoming features
-- **[Changelog](CHANGELOG.md)** — Release history and notable changes
-- **[Contributing Guide](CONTRIBUTING.md)** — How to report bugs, investigate issues, and submit PRs
-- **[Security Policy](SECURITY.md)** — Responsible vulnerability disclosure process
-- **[Code of Conduct](CODE_OF_CONDUCT.md)** — Community standards
+- [Architecture Overview](docs/ARCHITECTURE.md): Workspace layout, native auditors, and security guardrails
+- [MCP Server Guide](docs/MCP.md): Setup and reference for the 10 `troia-mcp` tools
+- [Roadmap](ROADMAP.md): Planned milestones and upcoming features
+- [Changelog](CHANGELOG.md): Release history and notable changes
+- [Contributing Guide](CONTRIBUTING.md): How to report bugs, investigate issues, and submit PRs
+- [Security Policy](SECURITY.md): Responsible vulnerability disclosure process
+- [Code of Conduct](CODE_OF_CONDUCT.md): Community standards
 
 ---
 
