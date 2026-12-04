@@ -18,8 +18,13 @@ This roadmap outlines the planned evolution of **Troia · AppSec Studio**. Prior
 
 ---
 
-## v0.2.0 — Deeper Auditing & Developer Experience
+## v0.2.0 — Guided Pentesting & Professional Workflows
 
+- [ ] **Guided OWASP WSTG Checklist (`#11`):** Interactive per-asset pentest checklist linking automated Troia checks with manual verification notes
+- [ ] **Mini HTTP Request Repeater (`#12`):** Edit and replay discovered routes or `.har` requests inside Pentest Lab with whitelist enforcement
+- [ ] **OWASP Top 10 & CWE Mapping (`#13`):** Standardized `CWE-xxx` and `OWASP A01..A10` tags in Findings and Markdown/HTML/SARIF reports
+- [ ] **Didactic Finding Explanations & Safe `curl` PoC (`#15`):** Plain-language impact explanations and copyable non-destructive verification commands
+- [ ] **Complete Bilingual UI (`#14`):** Full `pt-BR` / `en` translation across remaining modals, tables, and drawers
 - [ ] **SARIF Diff & Baseline Mode:** Compare scans over time to highlight newly introduced findings vs. baseline
 - [ ] **Scheduled / Watch Scans:** Periodic passive monitoring for registered assets with webhook alerts on regressions
 - [ ] **Expanded Pentest Lab:**
