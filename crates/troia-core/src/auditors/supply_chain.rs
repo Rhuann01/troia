@@ -39,14 +39,24 @@ fn audit_workflow_file(path: &Path, findings: &mut Vec<DiscoveredFinding>) {
         if trimmed.starts_with('#') {
             continue;
         }
-        let lower = trimmed.to_lowercase();
+        let code_line = trimmed.split('#').next().unwrap_or("").trim();
+        if code_line.is_empty() {
+            continue;
+        }
+        let lower = code_line.to_lowercase();
 
-        // 1. Unpinned `uses:` without 40-char SHA
-        if let Some(action_ref) = extract_uses_action(trimmed) {
+        // 1. Unpinned `uses:` without 40-char SHA (or sha256:<64-hex> for docker://)
+        if let Some(action_ref) = extract_uses_action(code_line) {
             if !action_ref.starts_with("./") && !action_ref.starts_with("../") {
-                let is_pinned = action_ref
-                    .split_once('@')
-                    .is_some_and(|(_, ref_part)| is_full_commit_sha(ref_part));
+                let is_pinned = action_ref.split_once('@').is_some_and(|(_, ref_part)| {
+                    if action_ref.starts_with("docker://") {
+                        ref_part.strip_prefix("sha256:").is_some_and(|hex| {
+                            hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    } else {
+                        is_full_commit_sha(ref_part)
+                    }
+                });
 
                 if !is_pinned {
                     findings.push(DiscoveredFinding {
@@ -135,7 +145,13 @@ fn audit_package_json(pkg_path: &Path, findings: &mut Vec<DiscoveredFinding>) {
     };
 
     let file_str = pkg_path.display().to_string();
-    for hook in ["preinstall", "postinstall"] {
+    for hook in [
+        "preinstall",
+        "install",
+        "postinstall",
+        "prepare",
+        "prepublishOnly",
+    ] {
         if let Some(cmd) = scripts.get(hook).and_then(|v| v.as_str()) {
             findings.push(DiscoveredFinding {
                 title: format!("Lifecycle Install Script '{}' in package.json", hook),

@@ -1,5 +1,6 @@
 use super::{
-    build_http_client, is_url_in_whitelist, make_fingerprint, DiscoveredEvidence, DiscoveredFinding,
+    build_http_client_for_asset, is_url_in_whitelist, make_fingerprint, read_body_limited,
+    DiscoveredEvidence, DiscoveredFinding,
 };
 use crate::models::{Asset, RouteRecord};
 use reqwest::Method;
@@ -15,6 +16,7 @@ struct ResolvedSession {
 
 async fn login_with_password(
     client: &reqwest::Client,
+    asset: &Asset,
     base: &str,
     login_url: &str,
     email: &str,
@@ -25,6 +27,9 @@ async fn login_with_password(
     } else {
         format!("{}/{}", base, login_url.trim_start_matches('/'))
     };
+    if !is_url_in_whitelist(&full_url, asset) {
+        return ResolvedSession::default();
+    }
 
     let Ok(resp) = client
         .post(&full_url)
@@ -79,28 +84,36 @@ async fn resolve_sessions(
 
     if mode == "password" {
         if let Some(login_url) = cfg.login_url.as_deref().filter(|s| !s.trim().is_empty()) {
-            let sess_a = match (
-                cfg.user_a_email.as_deref().filter(|s| !s.trim().is_empty()),
-                cfg.user_a_password
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty()),
-            ) {
-                (Some(e), Some(p)) => {
-                    login_with_password(client, base, login_url.trim(), e.trim(), p).await
+            let (sess_a, sess_b) = tokio::join!(
+                async {
+                    match (
+                        cfg.user_a_email.as_deref().filter(|s| !s.trim().is_empty()),
+                        cfg.user_a_password
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty()),
+                    ) {
+                        (Some(e), Some(p)) => {
+                            login_with_password(client, asset, base, login_url.trim(), e.trim(), p)
+                                .await
+                        }
+                        _ => ResolvedSession::default(),
+                    }
+                },
+                async {
+                    match (
+                        cfg.user_b_email.as_deref().filter(|s| !s.trim().is_empty()),
+                        cfg.user_b_password
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty()),
+                    ) {
+                        (Some(e), Some(p)) => {
+                            login_with_password(client, asset, base, login_url.trim(), e.trim(), p)
+                                .await
+                        }
+                        _ => ResolvedSession::default(),
+                    }
                 }
-                _ => ResolvedSession::default(),
-            };
-            let sess_b = match (
-                cfg.user_b_email.as_deref().filter(|s| !s.trim().is_empty()),
-                cfg.user_b_password
-                    .as_deref()
-                    .filter(|s| !s.trim().is_empty()),
-            ) {
-                (Some(e), Some(p)) => {
-                    login_with_password(client, base, login_url.trim(), e.trim(), p).await
-                }
-                _ => ResolvedSession::default(),
-            };
+            );
             return (sess_a, sess_b);
         }
     }
@@ -135,7 +148,15 @@ fn apply_session(
     sess: &ResolvedSession,
 ) -> reqwest::RequestBuilder {
     if let Some(b) = &sess.bearer {
-        req = req.header("Authorization", format!("Bearer {}", b.trim()));
+        let trimmed = b.trim();
+        let token = trimmed
+            .strip_prefix("Bearer ")
+            .or_else(|| trimmed.strip_prefix("bearer "))
+            .unwrap_or(trimmed)
+            .trim();
+        if !token.is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", token));
+        }
     }
     if let Some(c) = &sess.cookie {
         req = req.header("Cookie", c.trim());
@@ -213,6 +234,7 @@ pub fn audit_local_api_and_actions(
 
     let mut files = Vec::new();
     collect_code_files(root, &mut files);
+    files.sort();
 
     for file in files.into_iter().take(400) {
         let Ok(content) = std::fs::read_to_string(&file) else {
@@ -348,7 +370,10 @@ pub async fn audit_runtime_api_auth(
     discovered_routes: &[DiscoveredRoute],
 ) -> Vec<DiscoveredFinding> {
     let mut findings = Vec::new();
-    let client = build_http_client();
+    if !is_url_in_whitelist(base_url, asset) {
+        return findings;
+    }
+    let client = build_http_client_for_asset(asset);
     let base = base_url.trim_end_matches('/');
 
     // 1. Probe discovered routes without auth (correlated with local file_path)
@@ -412,11 +437,17 @@ pub async fn audit_runtime_api_auth(
         if sess_b.bearer.is_some() || sess_b.cookie.is_some() {
             let mut candidate_urls = Vec::new();
             for r in discovered_routes.iter().take(10) {
-                if r.api_path.contains('[') {
+                if r.api_path.contains('[') || r.api_path.contains("/:") {
                     let replaced = r
                         .api_path
                         .split('/')
-                        .map(|seg| if seg.starts_with('[') { sample_id } else { seg })
+                        .map(|seg| {
+                            if seg.starts_with('[') || seg.starts_with(':') {
+                                sample_id
+                            } else {
+                                seg
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join("/");
                     candidate_urls
@@ -429,11 +460,20 @@ pub async fn audit_runtime_api_auth(
             }
 
             for (url, file_loc) in candidate_urls {
+                if !is_url_in_whitelist(&url, asset) {
+                    continue;
+                }
                 if let Ok(resp) = apply_session(client.get(&url), &sess_b).send().await {
                     if resp.status().is_success() {
-                        if let Ok(body) = resp.text().await {
-                            if body.trim_start().starts_with('{') {
-                                findings.push(DiscoveredFinding {
+                        let body = read_body_limited(resp, 128 * 1024).await;
+                        let is_json_obj = body.trim_start().starts_with('{');
+                        let is_error_json =
+                            serde_json::from_str::<Value>(&body).ok().is_some_and(|v| {
+                                v.get("error").is_some()
+                                    || v.get("ok").and_then(|o| o.as_bool()) == Some(false)
+                            });
+                        if is_json_obj && !is_error_json {
+                            findings.push(DiscoveredFinding {
                                     title: format!("IDOR / BOLA Detected on {}", url),
                                     description: "A conta do Usuário B conseguiu acessar o recurso de teste do Usuário A (HTTP 200).".into(),
                                     category: "API & Auth".into(),
@@ -454,7 +494,6 @@ pub async fn audit_runtime_api_auth(
                                         masked: true,
                                     }],
                                 });
-                            }
                         }
                     }
                 }
@@ -465,9 +504,22 @@ pub async fn audit_runtime_api_auth(
     // 3. Privilege Escalation (User A calling /api/admin)
     if sess_a.bearer.is_some() || sess_a.cookie.is_some() {
         let admin_url = format!("{}/api/admin", base);
-        if let Ok(resp) = apply_session(client.get(&admin_url), &sess_a).send().await {
-            if resp.status().is_success() {
-                findings.push(DiscoveredFinding {
+        if is_url_in_whitelist(&admin_url, asset) {
+            if let Ok(resp) = apply_session(client.get(&admin_url), &sess_a).send().await {
+                if resp.status().is_success() {
+                    let ct = resp
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let body = read_body_limited(resp, 64 * 1024).await;
+                    let trimmed = body.trim_start().to_lowercase();
+                    let is_html = ct.contains("text/html")
+                        || trimmed.starts_with("<!doctype")
+                        || trimmed.starts_with("<html");
+                    if !is_html {
+                        findings.push(DiscoveredFinding {
                     title: "Broken Function Level Auth: User A Accessed /api/admin".into(),
                     description: "Um usuário comum (Usuário A) recebeu HTTP 200 em /api/admin."
                         .into(),
@@ -487,7 +539,9 @@ pub async fn audit_runtime_api_auth(
                         payload_json: json!({ "url": admin_url }).to_string(),
                         masked: false,
                     }],
-                });
+                    });
+                    }
+                }
             }
         }
     }
@@ -591,7 +645,14 @@ fn is_public_api_path(url: &str) -> bool {
 }
 
 fn decode_base64url(input: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let cleaned_len = input
+        .bytes()
+        .filter(|b| !matches!(b, b'=' | b' ' | b'\n' | b'\r' | b'\t'))
+        .count();
+    if cleaned_len % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(cleaned_len * 3 / 4);
     let mut buf: u32 = 0;
     let mut bits: u8 = 0;
     for b in input.bytes() {
@@ -679,7 +740,7 @@ pub fn audit_jwt_token(token: &str, target: &str) -> Vec<DiscoveredFinding> {
         }
     }
 
-    if payload.get("exp").is_none() || payload.get("exp").map(|v| v.is_null()).unwrap_or(true) {
+    if payload.get("exp").and_then(|v| v.as_i64()).is_none() {
         findings.push(DiscoveredFinding {
             title: "JWT Missing Expiration (exp) Claim".into(),
             description: format!(
@@ -740,7 +801,7 @@ pub async fn probe_discovered_routes_and_graphql(
     let mut records = Vec::new();
     let mut external_records = Vec::new();
     let mut seen = HashSet::new();
-    let client = build_http_client();
+    let client = build_http_client_for_asset(asset);
     let base = base_url.trim_end_matches('/');
     let base_host = reqwest::Url::parse(base_url)
         .ok()
@@ -756,11 +817,11 @@ pub async fn probe_discovered_routes_and_graphql(
         if !seen.insert(full_url.clone()) {
             continue;
         }
+        let Ok(parsed_full) = reqwest::Url::parse(&full_url) else {
+            continue;
+        };
         if let Some(ref bhost) = base_host {
-            let url_host = reqwest::Url::parse(&full_url)
-                .ok()
-                .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
-            if let Some(uhost) = url_host {
+            if let Some(uhost) = parsed_full.host_str().map(|h| h.to_lowercase()) {
                 if uhost != *bhost {
                     external_records.push(RouteRecord {
                         id: String::new(),
@@ -776,6 +837,9 @@ pub async fn probe_discovered_routes_and_graphql(
                     continue;
                 }
             }
+        }
+        if !is_url_in_whitelist(&full_url, asset) {
+            continue;
         }
         let prio = route_probe_priority(classify_route(&full_url, ""));
         candidates.push((prio, full_url, source.clone()));
@@ -795,7 +859,7 @@ pub async fn probe_discovered_routes_and_graphql(
                 .next()
                 .unwrap_or("")
                 .to_string();
-            let body = resp.text().await.unwrap_or_default();
+            let body = read_body_limited(resp, 128 * 1024).await;
             let raw_shape = summarize_response_shape(&ct, &body);
             let route_class = classify_route(&full_url, &ct);
             let shape = format!("[{}] {}", route_class, raw_shape);
@@ -858,6 +922,9 @@ pub async fn probe_discovered_routes_and_graphql(
     // GraphQL Introspection check
     for gql_path in ["/graphql", "/api/graphql"] {
         let gql_url = format!("{}{}", base, gql_path);
+        if !is_url_in_whitelist(&gql_url, asset) {
+            continue;
+        }
         if let Ok(resp) = client
             .post(&gql_url)
             .json(&json!({ "query": "{ __schema { types { name } } }" }))
@@ -865,9 +932,17 @@ pub async fn probe_discovered_routes_and_graphql(
             .await
         {
             if resp.status().is_success() {
-                if let Ok(body) = resp.text().await {
-                    if body.contains("__schema") && body.contains("types") {
-                        findings.push(DiscoveredFinding {
+                let body = read_body_limited(resp, 256 * 1024).await;
+                let has_schema_types = serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|v| {
+                        v.pointer("/data/__schema/types")
+                            .and_then(|t| t.as_array())
+                            .map(|a| !a.is_empty())
+                    })
+                    .unwrap_or(false);
+                if has_schema_types {
+                    findings.push(DiscoveredFinding {
                             title: format!("GraphQL Introspection Enabled ({})", gql_path),
                             description: format!(
                                 "O endpoint '{}' permite queries de Introspection sem autenticação, expondo todo o schema de tipos e mutations.",
@@ -887,7 +962,6 @@ pub async fn probe_discovered_routes_and_graphql(
                                 masked: false,
                             }],
                         });
-                    }
                 }
             }
         }
@@ -921,7 +995,11 @@ fn extract_har_requests(har_json: &str, asset: &Asset) -> Vec<HarApiRequest> {
             continue;
         };
         let method = method_raw.trim().to_uppercase();
-        if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
+        if asset.scan_profile != "active_local" {
+            if !matches!(method.as_str(), "GET" | "HEAD") {
+                continue;
+            }
+        } else if !matches!(method.as_str(), "GET" | "POST" | "PUT" | "PATCH" | "DELETE") {
             continue;
         }
         let Some(url) = entry.pointer("/request/url").and_then(|v| v.as_str()) else {
@@ -984,7 +1062,7 @@ pub async fn replay_har_entries(
         return (findings, records);
     }
 
-    let client = build_http_client();
+    let client = build_http_client_for_asset(asset);
     let base_for_auth = asset
         .local_url
         .as_deref()
@@ -1031,7 +1109,7 @@ pub async fn replay_har_entries(
                 .next()
                 .unwrap_or("")
                 .to_string();
-            let body = resp.text().await.unwrap_or_default();
+            let body = read_body_limited(resp, 128 * 1024).await;
             let raw_shape = summarize_response_shape(&ct, &body);
             let rclass = classify_route(&req_item.url, &ct);
             let shape = format!("[{}] {}", rclass, raw_shape);
@@ -1082,8 +1160,17 @@ pub async fn replay_har_entries(
             }
         }
 
-        // 2. Replay with User B session (IDOR check)
-        if has_user_b && !is_public_api_path(&req_item.url) {
+        // 2. Replay with User B session (IDOR check — skip if unauth already returned 200 JSON)
+        let mut unauth_returned_json_200 = false;
+        if let Some(last_rec) = records.last() {
+            if last_rec.url == req_item.url
+                && last_rec.status_code == 200
+                && last_rec.response_shape.contains("JSON")
+            {
+                unauth_returned_json_200 = true;
+            }
+        }
+        if has_user_b && !unauth_returned_json_200 && !is_public_api_path(&req_item.url) {
             if let Ok(resp_b) = apply_session(build_req(), &sess_b).send().await {
                 let status_b = resp_b.status().as_u16() as i64;
                 if status_b == 200 {
@@ -1096,9 +1183,16 @@ pub async fn replay_har_entries(
                         .next()
                         .unwrap_or("")
                         .to_string();
-                    let body_b = resp_b.text().await.unwrap_or_default();
+                    let body_b = read_body_limited(resp_b, 128 * 1024).await;
+                    let is_error_json =
+                        serde_json::from_str::<Value>(&body_b)
+                            .ok()
+                            .is_some_and(|v| {
+                                v.get("error").is_some()
+                                    || v.get("ok").and_then(|o| o.as_bool()) == Some(false)
+                            });
                     let raw_shape_b = summarize_response_shape(&ct_b, &body_b);
-                    if raw_shape_b.starts_with("JSON") {
+                    if raw_shape_b.starts_with("JSON") && !is_error_json {
                         findings.push(DiscoveredFinding {
                             title: format!(
                                 "Potential IDOR via HAR Replay ({} {})",

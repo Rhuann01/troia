@@ -29,10 +29,8 @@ pub async fn run_audit_for_asset(
 
 fn check_cancelled(cancel_flag: Option<&AtomicBool>) -> Result<(), TroiaError> {
     if let Some(flag) = cancel_flag {
-        if flag.load(Ordering::Relaxed) {
-            return Err(TroiaError::Validation(
-                "Scan cancelado pelo usuário.".into(),
-            ));
+        if flag.load(Ordering::Acquire) {
+            return Err(TroiaError::Cancelled);
         }
     }
     Ok(())
@@ -49,8 +47,19 @@ where
     F: FnMut(u8, &str),
 {
     let profile = profile_override.unwrap_or(&asset.scan_profile);
+    if !matches!(profile, "passive_prod" | "active_local") {
+        return Err(TroiaError::Validation(format!(
+            "Perfil de scan inválido: '{}'.",
+            profile
+        )));
+    }
     let target_url = if profile == "active_local" {
-        asset.local_url.as_deref().or(asset.prod_url.as_deref())
+        if asset.local_url.is_none() && asset.local_path.is_none() {
+            return Err(TroiaError::Validation(
+                "Perfil 'active_local' exige 'local_url' ou 'local_path' configurado; fallback para 'prod_url' é proibido.".into(),
+            ));
+        }
+        asset.local_url.as_deref()
     } else {
         asset.prod_url.as_deref().or(asset.local_url.as_deref())
     };
@@ -122,6 +131,8 @@ where
     let mut route_records = Vec::new();
     if let Some(url) = target_url {
         check_cancelled(cancel_flag)?;
+        let mut seen_chained = std::collections::HashSet::new();
+        chained_urls.retain(|(u, _)| seen_chained.insert(u.trim().to_string()));
         on_progress(
             74,
             &format!(
@@ -147,6 +158,9 @@ where
         database::audit_databases_from_context(target_url, &js_text, asset.local_path.as_deref())
             .await;
     all_findings.extend(db_findings);
+
+    let mut seen_fps = std::collections::HashSet::new();
+    all_findings.retain(|f| seen_fps.insert(f.fingerprint.clone()));
 
     check_cancelled(cancel_flag)?;
     on_progress(
