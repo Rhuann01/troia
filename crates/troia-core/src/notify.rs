@@ -40,7 +40,7 @@ pub async fn dispatch_webhook(webhook_url: &str, message: &str) -> Result<(), St
         json!({
             "username": "Troia AppSec",
             "embeds": [{
-                "title": "Troia — Teste de Conexão",
+                "title": "Troia · Teste de Conexão",
                 "description": message,
                 "color": 3447003,
                 "footer": { "text": "Troia AppSec Studio • Linux Native" },

@@ -132,7 +132,7 @@ pub fn generate_markdown_report_full(
         fmt_group(&frontend_items)
     );
     let mut out = format!(
-        "# Troia — Relatório Padronizado de Segurança\n\n\
+        "# Troia · Relatório Padronizado de Segurança\n\n\
          **Gerado em:** {}  \n\
          {}\
          **Resumo Executivo:**\n\n\
@@ -401,7 +401,7 @@ pub fn generate_html_report_full(
 
     format!(
         "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>\
-         <title>Troia — Relatório de Segurança</title>\
+         <title>Troia · Relatório de Segurança</title>\
          <style>\
            body{{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,sans-serif;background:#f5f5f7;color:#1d1d1f;margin:0;padding:40px 28px;line-height:1.5}}\
            .wrap{{max-width:980px;margin:0 auto}}\
@@ -436,7 +436,7 @@ pub fn generate_html_report_full(
          </style></head><body><div class='wrap'>\
          <div class='header'>\
            {}\
-           <h1>TROIA — AppSec Studio</h1>\
+           <h1>TROIA · AppSec Studio</h1>\
            <div class='sub'>Relatório Padronizado de Segurança • Gerado em {} • Ctrl+P para salvar como PDF</div>\
          </div>\
          <div class='stats'>\

@@ -56,7 +56,7 @@ export function Titlebar() {
         data-tauri-drag-region
         className="text-[12px] font-medium text-neutral-600 dark:text-neutral-300 tracking-tight pointer-events-none"
       >
-        Troia — AppSec Studio
+        Troia · AppSec Studio
       </div>
 
       {/* Spacer for visual centering */}

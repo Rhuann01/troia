@@ -2,7 +2,7 @@
 
 <img src="src-tauri/icons/icon.png" alt="Troia Logo" width="88" />
 
-# Troia — AppSec Studio
+# Troia · AppSec Studio
 
 **Automated Application Security Studio for Linux, powered by Rust, Tauri v2, React 19, and MCP.**
 
@@ -25,10 +25,10 @@ All business logic, SQLite persistence, native auditors, and scanner wrappers li
 
 ## Screenshots
 
-### Dashboard — AppSec Command Center
+### Dashboard · AppSec Command Center
 ![Troia Dashboard](docs/screenshots/dashboard.png)
 
-### Pentest Lab — Non-Destructive Active Verification
+### Pentest Lab · Non-Destructive Active Verification
 ![Troia Pentest Lab](docs/screenshots/pentest-lab.png)
 
 ### Settings & MCP Server (Dark Mode)

@@ -52,13 +52,13 @@ fn test_report_exporters() {
     }];
 
     let md = generate_markdown_report_with_routes(&stats, &findings, &routes);
-    assert!(md.contains("Troia — Relatório Padronizado de Segurança"));
+    assert!(md.contains("Troia · Relatório Padronizado de Segurança"));
     assert!(md.contains("[CRITICAL] Supabase Table 'users' Exposed"));
     assert!(md.contains("JSON array[5] { id, email, total }"));
 
     let html = generate_html_report_with_routes(&stats, &findings, &routes);
     assert!(html.contains("<svg"));
-    assert!(html.contains("TROIA — AppSec Studio"));
+    assert!(html.contains("TROIA · AppSec Studio"));
     assert!(html.contains("Rotas &amp; Endpoints Descobertos"));
 
     let sarif = generate_sarif_report(&findings);

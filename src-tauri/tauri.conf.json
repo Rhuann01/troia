@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Troia — AppSec Studio",
+        "title": "Troia · AppSec Studio",
         "width": 1360,
         "height": 860,
         "minWidth": 1024,
