@@ -1,0 +1,40 @@
+name: Feature Request
+description: Propose a new feature, UX improvement, or architectural enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What problem or workflow gap does this feature solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working in Troia.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - troia-core (Auditors / Engine)
+        - troia-mcp (MCP Tools)
+        - Pentest Lab
+        - Reports & Exports
+        - Desktop UI / UX
+        - CI / Documentation
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (Optional)
+      description: Any workarounds or alternative designs you considered.

@@ -1,0 +1,39 @@
+name: Security Check Idea
+description: Propose a new native auditor rule or non-destructive Pentest Lab check
+title: "[Check]: "
+labels: ["enhancement", "security-check"]
+body:
+  - type: input
+    id: check_name
+    attributes:
+      label: Check Name
+      placeholder: "e.g., CORS Null Origin Bypass"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Appropriate Scan Profile
+      options:
+        - passive_prod (Non-intrusive, safe for production)
+        - active_local (Active probe / local repo only)
+        - Pentest Lab (Manual non-destructive verification)
+    validations:
+      required: true
+
+  - type: textarea
+    id: detection_logic
+    attributes:
+      label: Detection Logic & Evidence
+      description: How should Troia detect this issue, and how can we avoid false positives?
+    validations:
+      required: true
+
+  - type: textarea
+    id: remediation
+    attributes:
+      label: Recommended Remediation
+      description: What actionable fix guidance should be shown in the finding and exported reports?
+    validations:
+      required: true

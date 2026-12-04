@@ -1,0 +1,69 @@
+name: Bug Report
+description: Report a bug, false positive, or unexpected behavior in Troia
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report a bug! Please fill out the sections below so we can reproduce and investigate it effectively.
+        **Note:** If you are reporting a security vulnerability in Troia itself, please see [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - troia-core (Auditors / DB / Reports)
+        - troia-mcp (MCP Server)
+        - src-tauri (Desktop Backend)
+        - Frontend UI (React / Tauri)
+        - External Scanners / Tools Manager
+        - Documentation / Build
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: A clear and concise description of what happened vs. what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps, target configuration (redacted), or sample input to reproduce the issue.
+      placeholder: |
+        1. Register an asset with profile `passive_prod`
+        2. Run scan / Pentest Lab check '...'
+        3. Observe error or false positive
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: Investigation / Root Cause (Optional)
+      description: If you investigated the code or logs, share your findings or suspected root cause.
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - OS / Distro: Ubuntu 24.04 / Fedora 41
+        - Troia Version / Commit: v0.1.0
+        - Rust Version: rustc 1.xx.x
+        - Node Version: v20.x
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or Screenshots (Optional)
+      description: Paste relevant terminal output or error messages (redact any sensitive URLs or tokens).
+      render: shell

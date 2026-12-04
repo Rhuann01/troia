@@ -6,6 +6,7 @@
 
 **Automated Application Security Studio for Linux, powered by Rust, Tauri v2, React 19, and MCP.**
 
+[![CI](https://github.com/Rhuann01/troia/actions/workflows/ci.yml/badge.svg)](https://github.com/Rhuann01/troia/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-Workspace-orange.svg)](Cargo.toml)
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8D8.svg)](src-tauri/tauri.conf.json)
@@ -115,6 +116,18 @@ npm run tauri build -- --no-bundle
 install -m 755 target/release/troia-desktop ~/.local/bin/troia
 install -m 755 target/release/troia-mcp ~/.local/bin/troia-mcp
 ```
+
+---
+
+## Documentation & Community
+
+- **[Architecture Overview](docs/ARCHITECTURE.md)** — Workspace layout, native auditors, and security guardrails
+- **[MCP Server Guide](docs/MCP.md)** — Setup and reference for the 10 `troia-mcp` tools
+- **[Roadmap](ROADMAP.md)** — Planned milestones and upcoming features
+- **[Changelog](CHANGELOG.md)** — Release history and notable changes
+- **[Contributing Guide](CONTRIBUTING.md)** — How to report bugs, investigate issues, and submit PRs
+- **[Security Policy](SECURITY.md)** — Responsible vulnerability disclosure process
+- **[Code of Conduct](CODE_OF_CONDUCT.md)** — Community standards
 
 ---
 
