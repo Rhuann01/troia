@@ -115,6 +115,25 @@ pub async fn detect_tech_stack(
         push_unique(&mut stack, "Linux / Debian");
     }
 
+    if header_blob.contains("google frontend") || url_lower.contains(".appspot.com") {
+        push_unique(&mut stack, "Google App Engine");
+    }
+
+    if header_blob.contains("vegur") || url_lower.contains("herokuapp.com") {
+        push_unique(&mut stack, "Heroku");
+    }
+
+    if header_blob.contains("github.com") || url_lower.contains(".github.io") {
+        push_unique(&mut stack, "GitHub Pages");
+    }
+
+    if html_blob.contains("ng-version")
+        || html_blob.contains("app-root")
+        || js_lower.contains("@angular")
+    {
+        push_unique(&mut stack, "Angular");
+    }
+
     // Backend
     if header_blob.contains("next.js")
         || header_blob.contains("x-nextjs-cache:")

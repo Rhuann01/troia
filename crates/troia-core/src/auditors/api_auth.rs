@@ -708,9 +708,13 @@ pub async fn probe_discovered_routes_and_graphql(
 ) -> (Vec<DiscoveredFinding>, Vec<RouteRecord>) {
     let mut findings = Vec::new();
     let mut records = Vec::new();
+    let mut external_records = Vec::new();
     let mut seen = HashSet::new();
     let client = build_http_client();
     let base = base_url.trim_end_matches('/');
+    let base_host = reqwest::Url::parse(base_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
 
     let mut candidates: Vec<(u8, String, String)> = Vec::new();
     for (raw, source) in raw_urls {
@@ -721,6 +725,27 @@ pub async fn probe_discovered_routes_and_graphql(
         };
         if !seen.insert(full_url.clone()) {
             continue;
+        }
+        if let Some(ref bhost) = base_host {
+            let url_host = reqwest::Url::parse(&full_url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.to_lowercase()));
+            if let Some(uhost) = url_host {
+                if uhost != *bhost {
+                    external_records.push(RouteRecord {
+                        id: String::new(),
+                        scan_id: String::new(),
+                        asset_id: asset.id.clone(),
+                        url: full_url,
+                        source: source.clone(),
+                        status_code: 0,
+                        content_type: "external".into(),
+                        response_shape: "[external] link externo".into(),
+                        created_at: String::new(),
+                    });
+                    continue;
+                }
+            }
         }
         let prio = route_probe_priority(classify_route(&full_url, ""));
         candidates.push((prio, full_url, source.clone()));
@@ -832,6 +857,7 @@ pub async fn probe_discovered_routes_and_graphql(
         }
     }
 
+    records.extend(external_records.into_iter().take(25));
     (findings, records)
 }
 

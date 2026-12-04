@@ -22,7 +22,7 @@ pub fn generate_markdown_report_full(
 ) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
     let stack_line = if stacks.is_empty() {
-        String::new()
+        "**Stack & Ambiente Detectado:** Nenhuma assinatura explícita identificada  \n".to_string()
     } else {
         format!("**Stack & Ambiente Detectado:** {}  \n", stacks.join(" • "))
     };
@@ -45,20 +45,53 @@ pub fn generate_markdown_report_full(
     );
 
     if !routes.is_empty() {
-        out.push_str("## Rotas & Endpoints Descobertos (API & Web)\n\n");
-        out.push_str("| URL / Rota | Origem | Status | Content-Type | Formato do Retorno |\n");
-        out.push_str("| :--- | :--- | :---: | :--- | :--- |\n");
-        for r in routes.iter().take(60) {
-            out.push_str(&format!(
-                "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
-                r.url,
-                r.source,
-                r.status_code,
-                if r.content_type.is_empty() { "-" } else { &r.content_type },
-                if r.response_shape.is_empty() { "-" } else { &r.response_shape }
-            ));
+        let is_functional = |r: &&RouteRecord| {
+            r.response_shape.starts_with("[api]")
+                || r.response_shape.starts_with("[auth]")
+                || r.response_shape.starts_with("[admin]")
+                || r.response_shape.starts_with("[data]")
+        };
+        let functional: Vec<&RouteRecord> = routes.iter().filter(is_functional).collect();
+        let secondary: Vec<&RouteRecord> = routes.iter().filter(|r| !is_functional(r)).collect();
+
+        out.push_str(&format!(
+            "## Rotas & Endpoints Descobertos ({} funcionais • {} estáticos/páginas/externos)\n\n",
+            functional.len(),
+            secondary.len()
+        ));
+        if !functional.is_empty() {
+            out.push_str("### Endpoints Funcionais (API / Auth / Admin / Dados)\n\n");
+            out.push_str("| URL / Rota | Origem | Status | Content-Type | Formato do Retorno |\n");
+            out.push_str("| :--- | :--- | :---: | :--- | :--- |\n");
+            for r in functional.iter().take(60) {
+                out.push_str(&format!(
+                    "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
+                    r.url,
+                    r.source,
+                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
+                    if r.content_type.is_empty() { "-" } else { &r.content_type },
+                    if r.response_shape.is_empty() { "-" } else { &r.response_shape }
+                ));
+            }
+            out.push_str("\n");
         }
-        out.push_str("\n---\n\n");
+        if !secondary.is_empty() {
+            out.push_str("### Páginas, Recursos Estáticos & Links Externos\n\n");
+            out.push_str("| URL / Rota | Origem | Status | Content-Type | Formato do Retorno |\n");
+            out.push_str("| :--- | :--- | :---: | :--- | :--- |\n");
+            for r in secondary.iter().take(60) {
+                out.push_str(&format!(
+                    "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
+                    r.url,
+                    r.source,
+                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
+                    if r.content_type.is_empty() { "-" } else { &r.content_type },
+                    if r.response_shape.is_empty() { "-" } else { &r.response_shape }
+                ));
+            }
+            out.push_str("\n");
+        }
+        out.push_str("---\n\n");
     }
 
     out.push_str("## Vulnerabilidades & Achados\n\n");
@@ -112,45 +145,73 @@ pub fn generate_html_report_full(
 ) -> String {
     let now = Utc::now().format("%Y-%m-%d %H:%M UTC");
     let stack_pills = if stacks.is_empty() {
-        String::new()
+        "<div style='margin-top:10px;font-size:12px;color:#6e6e73'>Stack detectada: Nenhuma assinatura explícita identificada</div>".to_string()
     } else {
         let items = stacks
             .iter()
             .map(|s| format!("<span class='pill'>{}</span>", escape_html(s)))
             .collect::<Vec<_>>()
             .join(" ");
-        format!("<div style='margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap'>{}</div>", items)
+        format!("<div style='margin-top:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap'><span style='font-size:12px;color:#6e6e73;align-self:center'>Stack:</span> {}</div>", items)
     };
 
     let mut routes_html = String::new();
     if !routes.is_empty() {
-        let mut trs = String::new();
-        for r in routes.iter().take(60) {
-            trs.push_str(&format!(
-                "<tr>\
-                   <td class='mono'>{}</td>\
-                   <td><span class='pill'>{}</span></td>\
-                   <td class='mono'>{}</td>\
-                   <td class='mono'>{}</td>\
-                   <td class='mono'>{}</td>\
-                 </tr>",
-                escape_html(&r.url),
-                escape_html(&r.source),
-                r.status_code,
-                escape_html(if r.content_type.is_empty() { "-" } else { &r.content_type }),
-                escape_html(if r.response_shape.is_empty() { "-" } else { &r.response_shape })
-            ));
-        }
-        routes_html = format!(
-            "<h2>Rotas &amp; Endpoints Descobertos ({})</h2>\
-             <div class='card table-wrap'>\
-               <table>\
-                 <thead><tr><th>URL / Rota</th><th>Origem</th><th>Status</th><th>Content-Type</th><th>Formato do Retorno</th></tr></thead>\
-                 <tbody>{}</tbody>\
-               </table>\
-             </div>",
-            routes.len(),
+        let is_functional = |r: &&RouteRecord| {
+            r.response_shape.starts_with("[api]")
+                || r.response_shape.starts_with("[auth]")
+                || r.response_shape.starts_with("[admin]")
+                || r.response_shape.starts_with("[data]")
+        };
+        let functional: Vec<&RouteRecord> = routes.iter().filter(is_functional).collect();
+        let secondary: Vec<&RouteRecord> = routes.iter().filter(|r| !is_functional(r)).collect();
+
+        let render_rows = |list: &[&RouteRecord]| {
+            let mut trs = String::new();
+            for r in list.iter().take(60) {
+                trs.push_str(&format!(
+                    "<tr>\
+                       <td class='mono'>{}</td>\
+                       <td><span class='pill'>{}</span></td>\
+                       <td class='mono'>{}</td>\
+                       <td class='mono'>{}</td>\
+                       <td class='mono'>{}</td>\
+                     </tr>",
+                    escape_html(&r.url),
+                    escape_html(&r.source),
+                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
+                    escape_html(if r.content_type.is_empty() { "-" } else { &r.content_type }),
+                    escape_html(if r.response_shape.is_empty() { "-" } else { &r.response_shape })
+                ));
+            }
             trs
+        };
+
+        let func_section = if functional.is_empty() {
+            "<div class='card'>Nenhum endpoint funcional (API/Auth/Admin/Dados) descoberto neste scan.</div>".to_string()
+        } else {
+            format!(
+                "<div class='card table-wrap'><table><thead><tr><th>Endpoint Funcional</th><th>Origem</th><th>Status</th><th>Content-Type</th><th>Classificação &amp; Retorno</th></tr></thead><tbody>{}</tbody></table></div>",
+                render_rows(&functional)
+            )
+        };
+
+        let sec_section = if secondary.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<details class='card' style='padding:14px 16px'><summary style='cursor:pointer;font-weight:600;font-size:13px'>Páginas, Recursos Estáticos &amp; Links Externos ({})</summary><div class='table-wrap' style='margin-top:12px'><table><thead><tr><th>URL</th><th>Origem</th><th>Status</th><th>Content-Type</th><th>Classificação</th></tr></thead><tbody>{}</tbody></table></div></details>",
+                secondary.len(),
+                render_rows(&secondary)
+            )
+        };
+
+        routes_html = format!(
+            "<h2>Rotas &amp; Endpoints Descobertos ({} funcionais • {} estáticos/outros)</h2>{}{}",
+            functional.len(),
+            secondary.len(),
+            func_section,
+            sec_section
         );
     }
 

@@ -51,6 +51,10 @@ impl Database {
             )",
             [],
         )?;
+        conn.execute(
+            "DELETE FROM discovered_routes WHERE asset_id NOT IN (SELECT id FROM assets)",
+            [],
+        )?;
         Ok(Self { conn })
     }
 
@@ -117,6 +121,7 @@ impl Database {
     }
 
     pub fn delete_asset(&self, id: &str) -> Result<()> {
+        let _ = self.clear_asset_results(id);
         self.conn.execute("DELETE FROM assets WHERE id = ?1", params![id])?;
         Ok(())
     }
@@ -597,8 +602,10 @@ impl Database {
 
     pub fn list_discovered_routes(&self) -> Result<Vec<RouteRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, scan_id, asset_id, url, source, status_code, content_type, response_shape, created_at
-             FROM discovered_routes ORDER BY created_at DESC LIMIT 200",
+            "SELECT d.id, d.scan_id, d.asset_id, d.url, d.source, d.status_code, d.content_type, d.response_shape, d.created_at
+             FROM discovered_routes d
+             INNER JOIN assets a ON d.asset_id = a.id
+             ORDER BY d.created_at DESC LIMIT 200",
         )?;
         let rows = stmt.query_map([], |row| {
             Ok(RouteRecord {
