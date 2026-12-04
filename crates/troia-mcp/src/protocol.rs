@@ -4,7 +4,7 @@ use troia_core::auditors::api_auth::replay_har_entries;
 use troia_core::db::Database;
 use troia_core::orchestrator::{
     persist_scan_results, persist_scan_results_full, persist_scan_results_with_routes,
-    run_audit_with_progress, run_native_audit_for_asset,
+    run_audit_for_asset, run_audit_with_progress, run_native_audit_for_asset,
 };
 use troia_core::reports::{
     generate_html_report_full, generate_markdown_report_full, generate_sarif_report,
@@ -148,7 +148,37 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
 
     match name {
         "troia_list_assets" => match db.list_assets() {
-            Ok(assets) => ok_text(json!({ "assets": assets })),
+            Ok(assets) => {
+                let redacted: Vec<Value> = assets
+                    .into_iter()
+                    .map(|a| {
+                        let has_credentials = a.auth_config.user_a_password.is_some()
+                            || a.auth_config.user_b_password.is_some()
+                            || a.auth_config.user_a_token.is_some()
+                            || a.auth_config.user_b_token.is_some()
+                            || a.auth_config.user_a_cookie.is_some()
+                            || a.auth_config.user_b_cookie.is_some()
+                            || a.auth_config.admin_token.is_some();
+                        json!({
+                            "id": a.id,
+                            "name": a.name,
+                            "local_path": a.local_path,
+                            "local_url": a.local_url,
+                            "prod_url": a.prod_url,
+                            "whitelist": a.whitelist,
+                            "scan_profile": a.scan_profile,
+                            "tech_stack": a.tech_stack,
+                            "auth_summary": {
+                                "auth_mode": a.auth_config.auth_mode,
+                                "login_url": a.auth_config.login_url,
+                                "has_credentials": has_credentials
+                            },
+                            "created_at": a.created_at
+                        })
+                    })
+                    .collect();
+                ok_text(json!({ "assets": redacted }))
+            }
             Err(e) => err_text(&e.to_string()),
         },
         "troia_get_findings" => {
@@ -179,8 +209,9 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
             let Some(status) = args.get("status").and_then(|v| v.as_str()) else {
                 return err_text("status é obrigatório");
             };
-            match db.update_finding_status(id, status) {
-                Ok(()) => ok_text(json!({ "updated": true, "finding_id": id, "status": status })),
+            match db.update_finding_status_checked(id, status) {
+                Ok(0) => err_text(&format!("Finding '{}' não encontrado", id)),
+                Ok(_) => ok_text(json!({ "updated": true, "finding_id": id, "status": status })),
                 Err(e) => err_text(&e.to_string()),
             }
         }
@@ -189,6 +220,11 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
                 return err_text("asset_id é obrigatório");
             };
             let profile_override = args.get("profile").and_then(|v| v.as_str());
+            if let Some(p) = profile_override {
+                if !matches!(p, "passive_prod" | "active_local") {
+                    return err_text("profile deve ser 'passive_prod' ou 'active_local'");
+                }
+            }
             let asset = match db.get_asset(asset_id) {
                 Ok(a) => a,
                 Err(e) => return err_text(&format!("Asset não encontrado: {}", e)),
@@ -228,17 +264,28 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
                 Ok(f) => f,
                 Err(e) => return err_text(&format!("Finding não encontrado: {}", e)),
             };
+            if finding.tool == "har_replay" {
+                return err_text("Achados de har_replay exigem re-importação de um novo arquivo .har via troia_import_har.");
+            }
             let asset = match db.get_asset(&finding.asset_id) {
                 Ok(a) => a,
                 Err(e) => return err_text(&format!("Asset não encontrado: {}", e)),
             };
+            let include_external = !finding.tool.starts_with("troia-");
             let target_fp = finding.fingerprint.clone();
             let effective_profile = asset.scan_profile.clone();
             drop(db);
 
-            let new_findings = match run_native_audit_for_asset(&asset, None).await {
-                Ok(f) => f,
-                Err(e) => return err_text(&e.to_string()),
+            let new_findings = if include_external {
+                match run_audit_for_asset(&asset, None, true).await {
+                    Ok(f) => f,
+                    Err(e) => return err_text(&e.to_string()),
+                }
+            } else {
+                match run_native_audit_for_asset(&asset, None).await {
+                    Ok(f) => f,
+                    Err(e) => return err_text(&e.to_string()),
+                }
             };
 
             let still_present = new_findings.iter().any(|f| f.fingerprint == target_fp);
@@ -246,10 +293,14 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
                 Ok(d) => d,
                 Err(e) => return err_text(&e.to_string()),
             };
-            let _ = persist_scan_results(&db2, &asset, &effective_profile, &new_findings);
+            if let Err(e) = persist_scan_results(&db2, &asset, &effective_profile, &new_findings) {
+                return err_text(&format!("Falha ao salvar retest: {}", e));
+            }
 
             if !still_present {
-                let _ = db2.update_finding_status(finding_id, "fixed");
+                if let Err(e) = db2.update_finding_status_checked(finding_id, "fixed") {
+                    return err_text(&format!("Falha ao atualizar status: {}", e));
+                }
             }
 
             ok_text(json!({
@@ -308,7 +359,28 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
                 Ok(a) => a,
                 Err(e) => return err_text(&e.to_string()),
             };
-            let har_json = match std::fs::read_to_string(har_path) {
+            if asset.whitelist.is_empty() {
+                return err_text("Asset precisa ter whitelist configurada para importar .har.");
+            }
+            let har_p = std::path::Path::new(har_path);
+            let meta = match std::fs::metadata(har_p) {
+                Ok(m) => m,
+                Err(e) => return err_text(&format!("Erro ao acessar HAR: {}", e)),
+            };
+            if !meta.is_file() {
+                return err_text("har_path deve apontar para um arquivo regular.");
+            }
+            let ext_ok = har_p
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("har") || e.eq_ignore_ascii_case("json"));
+            if !ext_ok {
+                return err_text("har_path deve ter extensão .har ou .json.");
+            }
+            if meta.len() > 50 * 1024 * 1024 {
+                return err_text("Arquivo HAR excede o limite de 50 MB.");
+            }
+            let har_json = match std::fs::read_to_string(har_p) {
                 Ok(c) => c,
                 Err(e) => return err_text(&format!("Erro ao ler HAR: {}", e)),
             };
@@ -328,8 +400,32 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
 }
 
 pub async fn handle_json_rpc(db_path: &PathBuf, req: &Value) -> Option<Value> {
+    if !req.is_object() {
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": { "code": -32600, "message": "Invalid Request" }
+        }));
+    }
     let id = req.get("id").cloned();
-    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
+    if req.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
+        return id.map(|req_id| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": { "code": -32600, "message": "Invalid Request: jsonrpc must be '2.0'" }
+            })
+        });
+    }
+    let Some(method) = req.get("method").and_then(|m| m.as_str()) else {
+        return id.map(|req_id| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": { "code": -32600, "message": "Invalid Request: missing method" }
+            })
+        });
+    };
 
     // Notifications without id don't expect a response
     if method == "notifications/initialized" || id.is_none() {
@@ -344,7 +440,7 @@ pub async fn handle_json_rpc(db_path: &PathBuf, req: &Value) -> Option<Value> {
             },
             "serverInfo": {
                 "name": "troia-mcp",
-                "version": "0.1.0"
+                "version": env!("CARGO_PKG_VERSION")
             }
         }),
         "ping" => json!({}),
@@ -353,7 +449,17 @@ pub async fn handle_json_rpc(db_path: &PathBuf, req: &Value) -> Option<Value> {
         }),
         "tools/call" => {
             let params = req.get("params").cloned().unwrap_or(json!({}));
-            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let Some(name) = params
+                .get("name")
+                .and_then(|n| n.as_str())
+                .filter(|s| !s.trim().is_empty())
+            else {
+                return Some(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32602, "message": "Invalid params: missing tool name" }
+                }));
+            };
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             call_tool(db_path, name, &args).await
         }
