@@ -75,11 +75,7 @@ fn list_findings(
 }
 
 #[tauri::command]
-fn update_finding_status(
-    state: State<AppState>,
-    id: String,
-    status: String,
-) -> Result<(), String> {
+fn update_finding_status(state: State<AppState>, id: String, status: String) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.update_finding_status(&id, &status)
         .map_err(|e| e.to_string())
@@ -176,7 +172,9 @@ async fn run_scan(
         db.get_asset(&asset_id).map_err(|e| e.to_string())?
     };
 
-    let effective_profile = profile.clone().unwrap_or_else(|| asset.scan_profile.clone());
+    let effective_profile = profile
+        .clone()
+        .unwrap_or_else(|| asset.scan_profile.clone());
     let cancel_flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut map) = state.cancellations.lock() {
         map.insert(asset.id.clone(), cancel_flag.clone());
@@ -291,7 +289,10 @@ async fn run_scan(
             .notification()
             .builder()
             .title(format!("Troia: Scan concluído ({})", summary.asset_name))
-            .body(format!("{} achado(s) registrado(s).", summary.findings_count))
+            .body(format!(
+                "{} achado(s) registrado(s).",
+                summary.findings_count
+            ))
             .show();
     }
 
@@ -299,10 +300,7 @@ async fn run_scan(
 }
 
 #[tauri::command]
-async fn retest_finding(
-    state: State<'_, AppState>,
-    finding_id: String,
-) -> Result<bool, String> {
+async fn retest_finding(state: State<'_, AppState>, finding_id: String) -> Result<bool, String> {
     let (finding, asset) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         let f = db.get_finding(&finding_id).map_err(|e| e.to_string())?;
@@ -315,7 +313,9 @@ async fn retest_finding(
         .await
         .map_err(|e| e.to_string())?;
 
-    let still_present = new_findings.iter().any(|f| f.fingerprint == finding.fingerprint);
+    let still_present = new_findings
+        .iter()
+        .any(|f| f.fingerprint == finding.fingerprint);
     let db = state.db.lock().map_err(|e| e.to_string())?;
     let _ = persist_scan_results(&db, &asset, &asset.scan_profile, &new_findings);
     if !still_present {
@@ -389,7 +389,9 @@ fn build_report_payload(
         .map(|a| a.name.clone())
         .unwrap_or_else(|| "Geral".to_string());
 
-    let mut findings = db.list_findings(None, None, None).map_err(|e| e.to_string())?;
+    let mut findings = db
+        .list_findings(None, None, None)
+        .map_err(|e| e.to_string())?;
     let mut routes = db.list_discovered_routes().unwrap_or_default();
     if let Some(aid) = asset_id {
         findings.retain(|f| f.asset_id == aid);
@@ -409,14 +411,28 @@ fn build_report_payload(
         high: findings.iter().filter(|f| f.severity == "high").count() as i64,
         medium: findings.iter().filter(|f| f.severity == "medium").count() as i64,
         low: findings.iter().filter(|f| f.severity == "low").count() as i64,
-        assets_count: if target_asset.is_some() { 1 } else { db.get_dashboard_stats().map(|s| s.assets_count).unwrap_or(0) },
+        assets_count: if target_asset.is_some() {
+            1
+        } else {
+            db.get_dashboard_stats()
+                .map(|s| s.assets_count)
+                .unwrap_or(0)
+        },
         unread_notifications: 0,
     };
 
     let (norm_fmt, ext, content) = match format {
-        "html" => ("html", "html", generate_html_report_full(&stats, &findings, &routes, &stacks)),
+        "html" => (
+            "html",
+            "html",
+            generate_html_report_full(&stats, &findings, &routes, &stacks),
+        ),
         "sarif" => ("sarif", "sarif.json", generate_sarif_report(&findings)),
-        _ => ("md", "md", generate_markdown_report_full(&stats, &findings, &routes, &stacks)),
+        _ => (
+            "md",
+            "md",
+            generate_markdown_report_full(&stats, &findings, &routes, &stacks),
+        ),
     };
 
     Ok((
@@ -601,18 +617,26 @@ fn export_report_file(
 #[tauri::command]
 fn get_webhook_url(state: State<AppState>) -> Result<String, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    Ok(db.get_setting("webhook_url").map_err(|e| e.to_string())?.unwrap_or_default())
+    Ok(db
+        .get_setting("webhook_url")
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default())
 }
 
 #[tauri::command]
 fn save_webhook_url(state: State<AppState>, url: String) -> Result<(), String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
-    db.set_setting("webhook_url", url.trim()).map_err(|e| e.to_string())
+    db.set_setting("webhook_url", url.trim())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn test_webhook(url: String) -> Result<(), String> {
-    dispatch_webhook(&url, "Webhook conectado com sucesso! Você receberá alertas em tempo real aqui.").await
+    dispatch_webhook(
+        &url,
+        "Webhook conectado com sucesso! Você receberá alertas em tempo real aqui.",
+    )
+    .await
 }
 
 #[tauri::command]

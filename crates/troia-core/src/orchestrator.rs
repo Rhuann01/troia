@@ -23,15 +23,16 @@ pub async fn run_audit_for_asset(
     include_external: bool,
 ) -> Result<Vec<DiscoveredFinding>, TroiaError> {
     let (findings, _, _) =
-        run_audit_with_progress(asset, profile_override, include_external, None, |_, _| {})
-            .await?;
+        run_audit_with_progress(asset, profile_override, include_external, None, |_, _| {}).await?;
     Ok(findings)
 }
 
 fn check_cancelled(cancel_flag: Option<&AtomicBool>) -> Result<(), TroiaError> {
     if let Some(flag) = cancel_flag {
         if flag.load(Ordering::Relaxed) {
-            return Err(TroiaError::Validation("Scan cancelado pelo usuário.".into()));
+            return Err(TroiaError::Validation(
+                "Scan cancelado pelo usuário.".into(),
+            ));
         }
     }
     Ok(())
@@ -69,11 +70,17 @@ where
 
     if let Some(url) = target_url {
         check_cancelled(cancel_flag)?;
-        on_progress(12, &format!("Auditando Headers, CORS e arquivos expostos em {}...", url));
+        on_progress(
+            12,
+            &format!("Auditando Headers, CORS e arquivos expostos em {}...", url),
+        );
         all_findings.extend(headers::audit_headers_and_exposed_files(url, profile).await);
 
         check_cancelled(cancel_flag)?;
-        on_progress(24, "Varrendo HTML (__NEXT_DATA__/RSC), bundles .js e Source Maps...");
+        on_progress(
+            24,
+            "Varrendo HTML (__NEXT_DATA__/RSC), bundles .js e Source Maps...",
+        );
         let bundle_res = bundles::audit_web_bundles(url).await;
         js_text = bundle_res.collected_js_text;
         for p in bundle_res.extracted_api_paths {
@@ -85,7 +92,10 @@ where
     check_cancelled(cancel_flag)?;
     let mut discovered_routes = Vec::new();
     if let Some(lp) = asset.local_path.as_deref() {
-        on_progress(38, &format!("Analisando código local, CI/CD e rotas em {}...", lp));
+        on_progress(
+            38,
+            &format!("Analisando código local, CI/CD e rotas em {}...", lp),
+        );
         all_findings.extend(bundles::audit_local_frontend_files(lp));
         all_findings.extend(supply_chain::audit_local_supply_chain(lp));
         let (api_code_findings, routes) = api_auth::audit_local_api_and_actions(lp);
@@ -112,7 +122,13 @@ where
     let mut route_records = Vec::new();
     if let Some(url) = target_url {
         check_cancelled(cancel_flag)?;
-        on_progress(74, &format!("Encadeando {} rota(s) para testes sem login, GraphQL, JWT e IDOR...", chained_urls.len()));
+        on_progress(
+            74,
+            &format!(
+                "Encadeando {} rota(s) para testes sem login, GraphQL, JWT e IDOR...",
+                chained_urls.len()
+            ),
+        );
         let (chain_findings, recs) =
             api_auth::probe_discovered_routes_and_graphql(url, asset, &chained_urls).await;
         all_findings.extend(chain_findings);
@@ -123,7 +139,10 @@ where
     }
 
     check_cancelled(cancel_flag)?;
-    on_progress(88, "Auditando bancos de dados (Supabase RLS/RPC/Storage, Firebase, portas TCP)...");
+    on_progress(
+        88,
+        "Auditando bancos de dados (Supabase RLS/RPC/Storage, Firebase, portas TCP)...",
+    );
     let db_findings =
         database::audit_databases_from_context(target_url, &js_text, asset.local_path.as_deref())
             .await;

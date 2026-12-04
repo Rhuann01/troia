@@ -17,7 +17,11 @@ pub fn generate_markdown_report_with_routes(
 pub fn explain_finding_impact(f: &Finding) -> (&'static str, &'static str) {
     let t = f.title.to_lowercase();
     let c = f.category.to_lowercase();
-    if t.contains("supabase") || t.contains("rls") || t.contains("firebase") || c.contains("database") {
+    if t.contains("supabase")
+        || t.contains("rls")
+        || t.contains("firebase")
+        || c.contains("database")
+    {
         (
             "Qualquer usuário externo com a chave pública do frontend pode consultar, listar ou até alterar registros diretamente na API do banco sem passar pelas regras da aplicação.",
             "Valide no Pentest Lab -> 'Banco, RLS & GraphQL' ou clique em Retest após habilitar Row Level Security (RLS) / Security Rules.",
@@ -27,7 +31,8 @@ pub fn explain_finding_impact(f: &Finding) -> (&'static str, &'static str) {
             "Um usuário autenticado consegue acessar, ler ou modificar dados pertencentes a outros usuários apenas trocando o ID na requisição.",
             "Valide no Pentest Lab -> 'Auth Bypass & Rotas' ou importe um .HAR com User B configurado para confirmar HTTP 403/404.",
         )
-    } else if t.contains("unauthenticated") || t.contains("server action") || t.contains("graphql") {
+    } else if t.contains("unauthenticated") || t.contains("server action") || t.contains("graphql")
+    {
         (
             "Qualquer visitante sem login pode chamar esta rota diretamente e obter dados internos ou executar ações sem autorização.",
             "Valide no Pentest Lab -> 'Auth Bypass & Rotas' para confirmar que a rota passa a exigir sessão (HTTP 401/403).",
@@ -37,7 +42,12 @@ pub fn explain_finding_impact(f: &Finding) -> (&'static str, &'static str) {
             "Tokens JWT sem expiração, com algoritmo fraco ou com dados sensíveis no payload podem ser lidos pelo cliente ou reutilizados indefinidamente em caso de vazamento.",
             "Inspecione o token no Pentest Lab -> 'JWT & Sessão' após ajustar as claims e assinatura no backend.",
         )
-    } else if t.contains("secret") || t.contains("key") || t.contains("env") || t.contains("sourcemap") || c.contains("secret") {
+    } else if t.contains("secret")
+        || t.contains("key")
+        || t.contains("env")
+        || t.contains("sourcemap")
+        || c.contains("secret")
+    {
         (
             "Credenciais, chaves privadas ou código-fonte completo podem ser extraídos do navegador/repositório e usados para acessar serviços de terceiros ou APIs internas.",
             "Revogue/rotacione as chaves imediatamente, remova o arquivo/sourcemap público e clique em Retest para confirmar.",
@@ -47,7 +57,11 @@ pub fn explain_finding_impact(f: &Finding) -> (&'static str, &'static str) {
             "Sites maliciosos de terceiros podem fazer requisições autenticadas em nome da vítima e ler as respostas da sua API.",
             "Valide no Pentest Lab -> 'Storage, Métodos & CORS' para confirmar que origens não autorizadas não recebem Access-Control-Allow-Origin.",
         )
-    } else if t.contains("x-frame-options") || t.contains("csp") || t.contains("hsts") || c.contains("header") {
+    } else if t.contains("x-frame-options")
+        || t.contains("csp")
+        || t.contains("hsts")
+        || c.contains("header")
+    {
         (
             "Sem headers de proteção, navegadores ficam mais expostos a Clickjacking (iframe oculto), XSS refletido ou downgrade de HTTPS.",
             "Valide no Pentest Lab -> 'Headers & Rate Limit' para confirmar presença de CSP, HSTS e X-Frame-Options.",
@@ -173,9 +187,21 @@ pub fn generate_markdown_report_full(
                     "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
                     r.url,
                     r.source,
-                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
-                    if r.content_type.is_empty() { "-" } else { &r.content_type },
-                    if r.response_shape.is_empty() { "-" } else { &r.response_shape }
+                    if r.status_code == 0 {
+                        "-".to_string()
+                    } else {
+                        r.status_code.to_string()
+                    },
+                    if r.content_type.is_empty() {
+                        "-"
+                    } else {
+                        &r.content_type
+                    },
+                    if r.response_shape.is_empty() {
+                        "-"
+                    } else {
+                        &r.response_shape
+                    }
                 ));
             }
             out.push('\n');
@@ -189,9 +215,21 @@ pub fn generate_markdown_report_full(
                     "| `{}` | `{}` | `{}` | `{}` | `{}` |\n",
                     r.url,
                     r.source,
-                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
-                    if r.content_type.is_empty() { "-" } else { &r.content_type },
-                    if r.response_shape.is_empty() { "-" } else { &r.response_shape }
+                    if r.status_code == 0 {
+                        "-".to_string()
+                    } else {
+                        r.status_code.to_string()
+                    },
+                    if r.content_type.is_empty() {
+                        "-"
+                    } else {
+                        &r.content_type
+                    },
+                    if r.response_shape.is_empty() {
+                        "-"
+                    } else {
+                        &r.response_shape
+                    }
                 ));
             }
             out.push('\n');
@@ -304,9 +342,21 @@ pub fn generate_html_report_full(
                      </tr>",
                     escape_html(&r.url),
                     escape_html(&r.source),
-                    if r.status_code == 0 { "-".to_string() } else { r.status_code.to_string() },
-                    escape_html(if r.content_type.is_empty() { "-" } else { &r.content_type }),
-                    escape_html(if r.response_shape.is_empty() { "-" } else { &r.response_shape })
+                    if r.status_code == 0 {
+                        "-".to_string()
+                    } else {
+                        r.status_code.to_string()
+                    },
+                    escape_html(if r.content_type.is_empty() {
+                        "-"
+                    } else {
+                        &r.content_type
+                    }),
+                    escape_html(if r.response_shape.is_empty() {
+                        "-"
+                    } else {
+                        &r.response_shape
+                    })
                 ));
             }
             trs
