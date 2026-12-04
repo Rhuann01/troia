@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use troia_core::auditors::api_auth::replay_har_entries;
 use troia_core::db::Database;
 use troia_core::orchestrator::{
-    persist_scan_results, persist_scan_results_with_routes, run_native_audit_for_asset,
+    persist_scan_results, persist_scan_results_full, persist_scan_results_with_routes,
+    run_audit_with_progress, run_native_audit_for_asset,
 };
 use troia_core::reports::{
     generate_html_report_full, generate_markdown_report_full, generate_sarif_report,
@@ -195,16 +196,26 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
             let effective_profile = profile_override.unwrap_or(&asset.scan_profile).to_string();
             drop(db);
 
-            let findings = match run_native_audit_for_asset(&asset, profile_override).await {
-                Ok(f) => f,
-                Err(e) => return err_text(&e.to_string()),
-            };
+            let (findings, routes, tech_stack) =
+                match run_audit_with_progress(&asset, profile_override, false, None, |_, _| {})
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(e) => return err_text(&e.to_string()),
+                };
 
             let db2 = match Database::open(db_path) {
                 Ok(d) => d,
                 Err(e) => return err_text(&e.to_string()),
             };
-            match persist_scan_results(&db2, &asset, &effective_profile, &findings) {
+            match persist_scan_results_full(
+                &db2,
+                &asset,
+                &effective_profile,
+                &findings,
+                &routes,
+                &tech_stack,
+            ) {
                 Ok(summary) => ok_text(json!(summary)),
                 Err(e) => err_text(&e.to_string()),
             }
