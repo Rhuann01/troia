@@ -97,12 +97,22 @@ Troia/
 
 ## Getting Started
 
-### Prerequisites
+### Quick Install or Update (Linux x86_64)
+
+Downloads the latest release binaries (`troia` and `troia-mcp`), checks their SHA-256 sums, and installs them to `~/.local/bin`:
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/Rhuann01/troia/main/scripts/install.sh | bash
+```
+
+### Build from Source
+
+#### Prerequisites
 - **Rust** (stable toolchain)
 - **Node.js** (18+) & **npm**
 - **Linux Tauri v2 dependencies** (`webkit2gtk-4.1`, `libssl-dev`, `pkg-config`, etc.)
 
-### Development
+#### Development
 
 ```bash
 npm install
