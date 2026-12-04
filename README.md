@@ -18,7 +18,10 @@
 
 ## Overview
 
-**Troia** is a local-first Application Security (AppSec) desktop studio and **Model Context Protocol (MCP)** server designed for developers and security engineers to audit web apps, APIs, local repositories, and cloud backends from a single unified workspace.
+**Troia** is a local-first Application Security (AppSec) desktop studio and **Model Context Protocol (MCP)** server designed for **beginner & intermediate pentesters, developers, and security engineers** to audit web apps, APIs, local repositories, and cloud backends from a single unified workspace.
+
+- **Beginner-Friendly & Safe by Design:** Built-in domain `whitelist` guardrails, non-destructive `passive_prod` vs. `active_local` profiles, visual Pentest Lab checks, and bilingual UI (`English` & `Português (Brasil)`).
+- **Ready for Intermediate & Pro Workflows:** Fast native Rust engine, `.har` replay & IDOR testing, external scanner orchestration (`nuclei`, `semgrep`, `gitleaks`, `trivy`), SARIF/HTML/Markdown exports, and MCP integration for AI-assisted triage.
 
 All business logic, SQLite persistence, native auditors, and scanner wrappers live in a shared Rust core (`crates/troia-core`), powering both the **Tauri desktop app** (`src-tauri`) and the **`troia-mcp` server** (`crates/troia-mcp`).
 
