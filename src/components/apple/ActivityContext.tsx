@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Loader2, Terminal, Trash2 } from "lucide-react";
@@ -49,6 +49,15 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [copiedLogs, setCopiedLogs] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const appendLog = useCallback((message: string) => {
     const time = new Date().toLocaleTimeString("pt-BR", {
@@ -64,6 +73,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (!isTauri()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     listen<{ asset_name: string; percent: number; message: string }>(
       "troia://scan-progress",
@@ -73,10 +83,15 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
         appendLog(`[${ev.payload.asset_name}] ${ev.payload.message}`);
       }
     ).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
-      if (unlisten) unlisten();
+      disposed = true;
+      unlisten?.();
     };
   }, [appendLog]);
 
@@ -199,18 +214,31 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
     [appendLog, notify]
   );
 
+  const openLogs = useCallback(() => setDrawerOpen(true), []);
+
+  const ctxValue = useMemo(
+    () => ({
+      scanningAssetIds,
+      installingToolIds,
+      retestingFindingIds,
+      startScan,
+      startInstallTool,
+      startRetestFinding,
+      openLogs,
+    }),
+    [
+      scanningAssetIds,
+      installingToolIds,
+      retestingFindingIds,
+      startScan,
+      startInstallTool,
+      startRetestFinding,
+      openLogs,
+    ]
+  );
+
   return (
-    <ActivityContext.Provider
-      value={{
-        scanningAssetIds,
-        installingToolIds,
-        retestingFindingIds,
-        startScan,
-        startInstallTool,
-        startRetestFinding,
-        openLogs: () => setDrawerOpen(true),
-      }}
-    >
+    <ActivityContext.Provider value={ctxValue}>
       {children}
 
       {/* Minimalist floating Apple Glass progress pill (persists across all tabs) */}
@@ -301,7 +329,10 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                         title: "Logs copiados",
                         description: `${logs.length} evento(s) copiados para a área de transferência.`,
                       });
-                      window.setTimeout(() => setCopiedLogs(false), 1800);
+                      if (copiedTimerRef.current !== null) {
+                        window.clearTimeout(copiedTimerRef.current);
+                      }
+                      copiedTimerRef.current = window.setTimeout(() => setCopiedLogs(false), 1800);
                     } catch {
                       notify({
                         kind: "error",

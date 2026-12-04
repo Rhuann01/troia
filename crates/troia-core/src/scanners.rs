@@ -3,16 +3,44 @@ use crate::models::Asset;
 use crate::tools::resolve_binary_path;
 use reqwest::Url;
 use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::process::Command;
 
-async fn run_cmd_timeout(cmd: &str, args: &[&str], secs: u64) -> Option<String> {
+async fn run_cmd_timeout(
+    cmd: &str,
+    args: &[&str],
+    secs: u64,
+    cancel_flag: Option<&AtomicBool>,
+) -> Option<String> {
+    if cancel_flag.is_some_and(|f| f.load(Ordering::Acquire)) {
+        return None;
+    }
     let bin = resolve_binary_path(cmd)?;
-    let child = Command::new(bin).args(args).output();
-    let out = tokio::time::timeout(Duration::from_secs(secs), child)
-        .await
-        .ok()?
-        .ok()?;
+    let mut command = Command::new(bin);
+    command.args(args).kill_on_drop(true);
+    let fut = async {
+        tokio::time::timeout(Duration::from_secs(secs), command.output())
+            .await
+            .ok()?
+            .ok()
+    };
+    let out = if let Some(flag) = cancel_flag {
+        tokio::select! {
+            res = fut => res?,
+            _ = async {
+                loop {
+                    if flag.load(Ordering::Acquire) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+            } => return None,
+        }
+    } else {
+        fut.await?
+    };
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     if stdout.trim().is_empty() {
         None
@@ -71,44 +99,92 @@ pub fn parse_trivy_json(raw: &str, target: &str) -> Vec<DiscoveredFinding> {
 
     for res in results {
         let res_target = res["Target"].as_str().unwrap_or(target);
-        let Some(vulns) = res["Vulnerabilities"].as_array() else {
-            continue;
-        };
-        for v in vulns.iter().take(40) {
-            let sev_raw = v["Severity"].as_str().unwrap_or("LOW").to_lowercase();
-            if sev_raw != "critical" && sev_raw != "high" {
-                continue;
+        if let Some(vulns) = res["Vulnerabilities"].as_array() {
+            for v in vulns
+                .iter()
+                .filter(|v| {
+                    matches!(
+                        v["Severity"]
+                            .as_str()
+                            .unwrap_or("LOW")
+                            .to_lowercase()
+                            .as_str(),
+                        "critical" | "high"
+                    )
+                })
+                .take(40)
+            {
+                let sev_raw = v["Severity"].as_str().unwrap_or("LOW").to_lowercase();
+                let cve = v["VulnerabilityID"].as_str().unwrap_or("CVE");
+                let pkg = v["PkgName"].as_str().unwrap_or("package");
+                let installed = v["InstalledVersion"].as_str().unwrap_or("?");
+                let fixed = v["FixedVersion"].as_str().unwrap_or("sem correção");
+                findings.push(DiscoveredFinding {
+                    title: format!("{} in {} ({})", cve, pkg, installed),
+                    description: v["Title"]
+                        .as_str()
+                        .unwrap_or("Dependência com vulnerabilidade conhecida.")
+                        .to_string(),
+                    category: "Supply Chain & CVEs".into(),
+                    severity: sev_raw,
+                    tool: "trivy".into(),
+                    target: res_target.into(),
+                    file_location: Some(res_target.into()),
+                    remediation: Some(format!("Atualize '{}' para a versão '{}'.", pkg, fixed)),
+                    fingerprint: make_fingerprint(&["trivy", cve, pkg, res_target]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "trivy_cve".into(),
+                        summary: format!("{} ({} -> {})", pkg, installed, fixed),
+                        payload_json: json!({
+                            "cve": cve,
+                            "package": pkg,
+                            "installed": installed,
+                            "fixed": fixed
+                        })
+                        .to_string(),
+                        masked: false,
+                    }],
+                });
             }
-            let cve = v["VulnerabilityID"].as_str().unwrap_or("CVE");
-            let pkg = v["PkgName"].as_str().unwrap_or("package");
-            let installed = v["InstalledVersion"].as_str().unwrap_or("?");
-            let fixed = v["FixedVersion"].as_str().unwrap_or("sem correção");
-            findings.push(DiscoveredFinding {
-                title: format!("{} in {} ({})", cve, pkg, installed),
-                description: v["Title"]
-                    .as_str()
-                    .unwrap_or("Dependência com vulnerabilidade conhecida.")
-                    .to_string(),
-                category: "Supply Chain & CVEs".into(),
-                severity: sev_raw,
-                tool: "trivy".into(),
-                target: res_target.into(),
-                file_location: Some(res_target.into()),
-                remediation: Some(format!("Atualize '{}' para a versão '{}'.", pkg, fixed)),
-                fingerprint: make_fingerprint(&["trivy", cve, pkg, res_target]),
-                evidences: vec![DiscoveredEvidence {
-                    kind: "trivy_cve".into(),
-                    summary: format!("{} ({} -> {})", pkg, installed, fixed),
-                    payload_json: json!({
-                        "cve": cve,
-                        "package": pkg,
-                        "installed": installed,
-                        "fixed": fixed
-                    })
-                    .to_string(),
-                    masked: false,
-                }],
-            });
+        }
+
+        if let Some(misconfigs) = res["Misconfigurations"].as_array() {
+            for m in misconfigs
+                .iter()
+                .filter(|m| {
+                    matches!(
+                        m["Severity"]
+                            .as_str()
+                            .unwrap_or("LOW")
+                            .to_lowercase()
+                            .as_str(),
+                        "critical" | "high"
+                    )
+                })
+                .take(20)
+            {
+                let sev_raw = m["Severity"].as_str().unwrap_or("LOW").to_lowercase();
+                let id = m["ID"].as_str().unwrap_or("MISCONFIG");
+                let title_str = m["Title"].as_str().unwrap_or("IaC Misconfiguration");
+                let msg = m["Message"].as_str().unwrap_or(title_str);
+                findings.push(DiscoveredFinding {
+                    title: format!("Trivy IaC {}: {}", id, title_str),
+                    description: msg.to_string(),
+                    category: "Supply Chain & Infra".into(),
+                    severity: sev_raw,
+                    tool: "trivy".into(),
+                    target: res_target.into(),
+                    file_location: Some(res_target.into()),
+                    remediation: m["Resolution"].as_str().map(str::to_string),
+                    fingerprint: make_fingerprint(&["trivy-misconfig", id, res_target]),
+                    evidences: vec![DiscoveredEvidence {
+                        kind: "trivy_misconfig".into(),
+                        summary: format!("{} em {}", id, res_target),
+                        payload_json: json!({ "id": id, "target": res_target }).to_string(),
+                        masked: false,
+                    }],
+                });
+            }
         }
     }
     findings
@@ -212,14 +288,7 @@ pub fn parse_nmap_open_ports(raw: &str, host: &str) -> Vec<DiscoveredFinding> {
         return Vec::new();
     }
 
-    let only_cf_edge_ports = open_ports.iter().all(|line| {
-        line.split('/')
-            .next()
-            .and_then(|p| p.trim().parse::<u16>().ok())
-            .is_some_and(|port| matches!(port, 80 | 443 | 8080 | 8443))
-    });
-    let is_cloudflare_proxy =
-        host.ends_with(".trycloudflare.com") || host.contains("cloudflare") || only_cf_edge_ports;
+    let is_cloudflare_proxy = host.ends_with(".trycloudflare.com") || host.contains("cloudflare");
 
     let title = if is_cloudflare_proxy {
         format!(
@@ -333,69 +402,88 @@ pub fn parse_checkov_json(raw: &str, target: &str) -> Vec<DiscoveredFinding> {
 pub async fn run_recon_discovery(
     target_url: &str,
     profile: &str,
+    cancel_flag: Option<&AtomicBool>,
 ) -> (Vec<DiscoveredFinding>, Vec<(String, String)>) {
     let mut findings = Vec::new();
     let mut urls: Vec<(String, String)> = Vec::new();
 
-    // 1. Katana crawler (HTML + JS endpoints)
-    if let Some(out) = run_cmd_timeout(
-        "katana",
-        &["-u", target_url, "-d", "2", "-jc", "-silent"],
-        45,
-    )
-    .await
-    {
-        for u in parse_katana_urls(&out) {
-            urls.push((u, "katana".into()));
-        }
-    }
-
-    // 2. Feroxbuster fast probe on high-value hidden routes (in active_local or light list)
-    let tmp_wl = std::env::temp_dir().join("troia_routes_wl.txt");
-    let _ = std::fs::write(
-        &tmp_wl,
-        "admin\napi\napi/users\napi/orders\napi/config\napi/admin\napi/health\ndashboard\ngraphql\nswagger\nopenapi.json\nmetrics\ndebug\nbackup.zip\n",
-    );
-    let wl_str = tmp_wl.display().to_string();
-    let depth = if profile == "active_local" { "2" } else { "1" };
-    if let Some(out) = run_cmd_timeout(
-        "feroxbuster",
-        &[
-            "-u",
-            target_url,
-            "-w",
-            &wl_str,
-            "-d",
-            depth,
-            "--silent",
-            "--no-state",
-            "-t",
-            "10",
-            "-s",
-            "200,301,302,401,403",
-        ],
-        35,
-    )
-    .await
-    {
-        for line in out.lines().take(30) {
-            let trimmed = line.trim();
-            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                urls.push((trimmed.to_string(), "feroxbuster".into()));
+    if profile == "active_local" {
+        // 1. Katana crawler (HTML + JS endpoints)
+        if let Some(out) = run_cmd_timeout(
+            "katana",
+            &["-u", target_url, "-d", "2", "-jc", "-silent"],
+            45,
+            cancel_flag,
+        )
+        .await
+        {
+            for u in parse_katana_urls(&out) {
+                urls.push((u, "katana".into()));
             }
         }
+
+        // 2. Feroxbuster fast probe on high-value hidden routes (active_local only, private wordlist dir)
+        let wl_dir = dirs::data_local_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("troia")
+            .join("wordlists");
+        let _ = std::fs::create_dir_all(&wl_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&wl_dir, std::fs::Permissions::from_mode(0o700));
+        }
+        let wl_path = wl_dir.join(format!("routes-{}.txt", uuid::Uuid::new_v4()));
+        let _ = std::fs::write(
+            &wl_path,
+            "admin\napi\napi/users\napi/orders\napi/config\napi/admin\napi/health\ndashboard\ngraphql\nswagger\nopenapi.json\nmetrics\ndebug\nbackup.zip\n",
+        );
+        let wl_str = wl_path.display().to_string();
+        if let Some(out) = run_cmd_timeout(
+            "feroxbuster",
+            &[
+                "-u",
+                target_url,
+                "-w",
+                &wl_str,
+                "-d",
+                "2",
+                "--silent",
+                "--no-state",
+                "-t",
+                "10",
+                "-s",
+                "200,301,302,401,403",
+            ],
+            35,
+            cancel_flag,
+        )
+        .await
+        {
+            for line in out.lines().take(30) {
+                let trimmed = line.trim();
+                if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                    urls.push((trimmed.to_string(), "feroxbuster".into()));
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&wl_path);
     }
 
-    // 3. Subfinder + HTTPx on non-localhost public domains
+    // 3. Subfinder on non-localhost public domains
     if let Ok(parsed) = Url::parse(target_url) {
         if let Some(host) = parsed.host_str() {
             if host != "localhost"
                 && host != "127.0.0.1"
                 && host.contains('.')
                 && !host.ends_with(".trycloudflare.com")
+                && !host.starts_with('-')
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
             {
                 if let Some(sub_out) =
-                    run_cmd_timeout("subfinder", &["-d", host, "-silent"], 30).await
+                    run_cmd_timeout("subfinder", &["-d", host, "-silent"], 30, cancel_flag).await
                 {
                     let subs: Vec<String> = sub_out
                         .lines()
@@ -434,54 +522,72 @@ pub async fn run_external_scanners(
     asset: &Asset,
     target_url: Option<&str>,
     profile: &str,
+    cancel_flag: Option<&AtomicBool>,
 ) -> ExternalScanOutput {
     let mut findings = Vec::new();
     let mut discovered_urls = Vec::new();
 
     if let Some(lp) = asset.local_path.as_deref() {
-        if let Some(out) = run_cmd_timeout(
-            "gitleaks",
-            &[
-                "detect",
-                "--source",
-                lp,
-                "--report-format",
-                "json",
-                "--report-path",
-                "-",
-                "--no-banner",
-            ],
-            45,
-        )
-        .await
-        {
-            findings.extend(parse_gitleaks_json(&out, lp));
-        }
+        if let Ok(canon) = std::fs::canonicalize(lp) {
+            if canon.is_dir() {
+                let canon_str = canon.display().to_string();
+                let mut gitleaks_args = vec![
+                    "detect",
+                    "--source",
+                    &canon_str,
+                    "--report-format",
+                    "json",
+                    "--report-path",
+                    "-",
+                    "--no-banner",
+                ];
+                if !Path::new(&canon_str).join(".git").exists() {
+                    gitleaks_args.push("--no-git");
+                }
+                if let Some(out) =
+                    run_cmd_timeout("gitleaks", &gitleaks_args, 45, cancel_flag).await
+                {
+                    findings.extend(parse_gitleaks_json(&out, &canon_str));
+                }
 
-        if let Some(out) =
-            run_cmd_timeout("trivy", &["fs", lp, "--format", "json", "--quiet"], 90).await
-        {
-            findings.extend(parse_trivy_json(&out, lp));
-        }
+                if let Some(out) = run_cmd_timeout(
+                    "trivy",
+                    &["fs", "--format", "json", "--quiet", "--", &canon_str],
+                    90,
+                    cancel_flag,
+                )
+                .await
+                {
+                    findings.extend(parse_trivy_json(&out, &canon_str));
+                }
 
-        if let Some(out) = run_cmd_timeout("semgrep", &["scan", "--json", "--quiet", lp], 90).await
-        {
-            findings.extend(parse_semgrep_json(&out, lp));
-        }
+                if let Some(out) = run_cmd_timeout(
+                    "semgrep",
+                    &["scan", "--json", "--quiet", "--", &canon_str],
+                    90,
+                    cancel_flag,
+                )
+                .await
+                {
+                    findings.extend(parse_semgrep_json(&out, &canon_str));
+                }
 
-        if let Some(out) = run_cmd_timeout(
-            "checkov",
-            &["-d", lp, "-o", "json", "--quiet", "--compact"],
-            60,
-        )
-        .await
-        {
-            findings.extend(parse_checkov_json(&out, lp));
+                if let Some(out) = run_cmd_timeout(
+                    "checkov",
+                    &["-d", &canon_str, "-o", "json", "--quiet", "--compact"],
+                    60,
+                    cancel_flag,
+                )
+                .await
+                {
+                    findings.extend(parse_checkov_json(&out, &canon_str));
+                }
+            }
         }
     }
 
     if let Some(url) = target_url {
-        let (recon_findings, recon_urls) = run_recon_discovery(url, profile).await;
+        let (recon_findings, recon_urls) = run_recon_discovery(url, profile, cancel_flag).await;
         findings.extend(recon_findings);
         discovered_urls.extend(recon_urls);
 
@@ -491,6 +597,8 @@ pub async fn run_external_scanners(
                 url,
                 "-jsonl",
                 "-silent",
+                "-rl",
+                "5",
                 "-severity",
                 "critical,high,medium",
                 "-tags",
@@ -506,14 +614,25 @@ pub async fn run_external_scanners(
                 "critical,high,medium",
             ]
         };
-        if let Some(out) = run_cmd_timeout("nuclei", &args, 120).await {
+        if let Some(out) = run_cmd_timeout("nuclei", &args, 120, cancel_flag).await {
             findings.extend(parse_nuclei_jsonl(&out));
         }
 
-        if let Ok(parsed) = Url::parse(url) {
-            if let Some(host) = parsed.host_str() {
-                if let Some(out) = run_cmd_timeout("nmap", &["-F", "--open", host], 45).await {
-                    findings.extend(parse_nmap_open_ports(&out, host));
+        if profile == "active_local" {
+            if let Ok(parsed) = Url::parse(url) {
+                if let Some(host) = parsed.host_str() {
+                    if !host.starts_with('-')
+                        && host
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+                    {
+                        if let Some(out) =
+                            run_cmd_timeout("nmap", &["-F", "--open", "--", host], 45, cancel_flag)
+                                .await
+                        {
+                            findings.extend(parse_nmap_open_ports(&out, host));
+                        }
+                    }
                 }
             }
         }
