@@ -47,7 +47,7 @@ jobs:
       - name: Build release binaries
         run: |
           cargo build --release -p troia-mcp
-          cargo build --release -p troia-desktop
+          npm run tauri build -- --no-bundle
 
       - name: Package Linux binaries
         run: |
