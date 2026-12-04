@@ -20,13 +20,29 @@ async fn start_mock_server() -> String {
                 let path = first_line.split_whitespace().nth(1).unwrap_or("/");
 
                 let (status, headers_extra, body) = if path == "/.env" {
-                    ("200 OK", "", "DATABASE_URL=postgres://admin:pass@localhost/db")
+                    (
+                        "200 OK",
+                        "",
+                        "DATABASE_URL=postgres://admin:pass@localhost/db",
+                    )
                 } else if path == "/app.js" {
-                    ("200 OK", "Content-Type: application/javascript\r\n", "const key='SUPABASE_SERVICE_ROLE_KEY_123456';")
+                    (
+                        "200 OK",
+                        "Content-Type: application/javascript\r\n",
+                        "const key='SUPABASE_SERVICE_ROLE_KEY_123456';",
+                    )
                 } else if path == "/app.js.map" {
-                    ("200 OK", "", "{\"version\":3,\"sources\":[\"app.ts\"],\"mappings\":\"AAAA\"}")
+                    (
+                        "200 OK",
+                        "",
+                        "{\"version\":3,\"sources\":[\"app.ts\"],\"mappings\":\"AAAA\"}",
+                    )
                 } else if path == "/rest/v1/" {
-                    ("200 OK", "Content-Type: application/json\r\n", "{\"paths\":{\"/users\":{}}}")
+                    (
+                        "200 OK",
+                        "Content-Type: application/json\r\n",
+                        "{\"paths\":{\"/users\":{}}}",
+                    )
                 } else if path.starts_with("/rest/v1/users") {
                     (
                         "200 OK",
@@ -65,11 +81,19 @@ async fn test_headers_bundles_and_supabase_auditors() {
     assert!(h_findings.iter().any(|f| f.title.contains(".env")));
 
     let b_res = bundles::audit_web_bundles(&base_url).await;
-    assert!(b_res.findings.iter().any(|f| f.title.contains("Service Role")));
-    assert!(b_res.findings.iter().any(|f| f.title.contains("Source Map")));
+    assert!(b_res
+        .findings
+        .iter()
+        .any(|f| f.title.contains("Service Role")));
+    assert!(b_res
+        .findings
+        .iter()
+        .any(|f| f.title.contains("Source Map")));
 
     let sb_findings = database::audit_supabase_exposure(&base_url, "fake-anon-key").await;
-    assert!(sb_findings.iter().any(|f| f.title.contains("users") && f.title.contains("42 rows")));
+    assert!(sb_findings
+        .iter()
+        .any(|f| f.title.contains("users") && f.title.contains("42 rows")));
 }
 
 #[test]

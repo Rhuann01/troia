@@ -54,7 +54,13 @@ async fn test_runtime_idor_and_unauthenticated_api() {
                 let mut buf = [0u8; 4096];
                 let n = socket.read(&mut buf).await.unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("/");
+                let path = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
 
                 let body = if path == "/api/orders/order_123" {
                     "{\"id\":\"order_123\",\"total\":999}"
@@ -65,7 +71,11 @@ async fn test_runtime_idor_and_unauthenticated_api() {
                 } else {
                     "not found"
                 };
-                let status = if body == "not found" { "404 Not Found" } else { "200 OK" };
+                let status = if body == "not found" {
+                    "404 Not Found"
+                } else {
+                    "200 OK"
+                };
                 let resp = format!(
                     "HTTP/1.1 {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     status,
@@ -108,7 +118,9 @@ async fn test_runtime_idor_and_unauthenticated_api() {
     ];
 
     let findings = audit_runtime_api_auth(&base_url, &asset, &routes).await;
-    assert!(findings.iter().any(|f| f.title.contains("Unauthenticated API Route")));
+    assert!(findings
+        .iter()
+        .any(|f| f.title.contains("Unauthenticated API Route")));
     assert!(findings.iter().any(|f| f.title.contains("IDOR / BOLA")));
     assert!(findings.iter().any(|f| f.title.contains("/api/admin")));
 }
@@ -127,7 +139,13 @@ async fn test_password_auto_login_and_idor() {
                 let mut buf = [0u8; 4096];
                 let n = socket.read(&mut buf).await.unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let path = req.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("/");
+                let path = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
 
                 let (status, body) = if path == "/api/login" {
                     ("200 OK", "{\"access_token\":\"auto_jwt_123\"}")

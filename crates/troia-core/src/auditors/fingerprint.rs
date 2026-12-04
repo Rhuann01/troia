@@ -39,7 +39,11 @@ pub fn analyze_stack_signals(
 ) -> Vec<String> {
     let mut stack = Vec::new();
     let url_lower = base_url.unwrap_or("").to_lowercase();
-    let html_blob = html_raw.chars().take(64_000).collect::<String>().to_lowercase();
+    let html_blob = html_raw
+        .chars()
+        .take(64_000)
+        .collect::<String>()
+        .to_lowercase();
     let js_lower = js_text.to_lowercase();
 
     let mut header_blob = String::new();
@@ -426,7 +430,8 @@ mod tests {
             ("via".into(), "1.1 heroku-router".into()),
             ("etag".into(), "W/\"2700-1a224454080\"".into()),
         ];
-        let html = "<!doctype html><html><body class='mat-typography'><app-root></app-root></body></html>";
+        let html =
+            "<!doctype html><html><body class='mat-typography'><app-root></app-root></body></html>";
         let js = "ReactiveFormsModule, @angular/core, fetch('/api/Products')";
         let stack = analyze_stack_signals(
             Some("https://demo.owasp-juice.shop"),

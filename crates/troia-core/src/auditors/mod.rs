@@ -76,6 +76,13 @@ pub fn mask_secret(val: &str) -> String {
         return "***".to_string();
     }
     let prefix: String = chars.iter().take(6).collect();
-    let suffix: String = chars.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+    let suffix: String = chars
+        .iter()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("{}...{}", prefix, suffix)
 }

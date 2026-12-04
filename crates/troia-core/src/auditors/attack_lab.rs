@@ -81,7 +81,13 @@ pub async fn run_pentest_vector(
             }
 
             if targets.is_empty() {
-                for p in ["/api/users", "/api/admin", "/api/orders", "/api/profile", "/admin"] {
+                for p in [
+                    "/api/users",
+                    "/api/admin",
+                    "/api/orders",
+                    "/api/profile",
+                    "/admin",
+                ] {
                     targets.push(format!("{}{}", base, p));
                 }
             }
@@ -104,7 +110,9 @@ pub async fn run_pentest_vector(
                     let body = resp.text().await.unwrap_or_default();
                     let trimmed = body.trim_start();
                     let leaks_json = status == 200
-                        && (ct.contains("json") || trimmed.starts_with('{') || trimmed.starts_with('['));
+                        && (ct.contains("json")
+                            || trimmed.starts_with('{')
+                            || trimmed.starts_with('['));
 
                     results.push(PentestCheckResult {
                         vector: "auth_bypass".into(),
@@ -134,7 +142,14 @@ pub async fn run_pentest_vector(
             }
         }
         "storage_cors" => {
-            let probe_paths = ["", "/api/upload", "/upload", "/storage/v1/bucket", "/assets", "/media"];
+            let probe_paths = [
+                "",
+                "/api/upload",
+                "/upload",
+                "/storage/v1/bucket",
+                "/assets",
+                "/media",
+            ];
             let mut candidates: Vec<String> = probe_paths
                 .iter()
                 .map(|p| format!("{}{}", base, p))
@@ -241,7 +256,8 @@ pub async fn run_pentest_vector(
                     let status = resp.status().as_u16() as i64;
                     let hdrs = collect_headers(&resp);
                     let body = resp.text().await.unwrap_or_default();
-                    let open_gql = status == 200 && body.contains("__schema") && body.contains("types");
+                    let open_gql =
+                        status == 200 && body.contains("__schema") && body.contains("types");
                     results.push(PentestCheckResult {
                         vector: "db_graphql".into(),
                         title: if open_gql {
@@ -276,7 +292,9 @@ pub async fn run_pentest_vector(
                     let hdrs = collect_headers(&resp);
                     let body = resp.text().await.unwrap_or_default();
                     let exposes_schema = status == 200
-                        && (body.contains("\"openapi\"") || body.contains("\"swagger\"") || body.contains("\"paths\""));
+                        && (body.contains("\"openapi\"")
+                            || body.contains("\"swagger\"")
+                            || body.contains("\"paths\""));
                     if exposes_schema || status == 200 {
                         results.push(PentestCheckResult {
                             vector: "db_graphql".into(),
@@ -321,12 +339,16 @@ pub async fn run_pentest_vector(
             } else {
                 latencies.iter().sum::<u64>() / latencies.len() as u64
             };
-            let has_rl_header = last_headers
-                .iter()
-                .any(|h| h.to_lowercase().contains("ratelimit") || h.to_lowercase().contains("retry-after"));
+            let has_rl_header = last_headers.iter().any(|h| {
+                h.to_lowercase().contains("ratelimit") || h.to_lowercase().contains("retry-after")
+            });
             let hit_429 = statuses.iter().any(|s| s == "429");
-            let has_csp = last_headers.iter().any(|h| h.to_lowercase().starts_with("content-security-policy:"));
-            let has_hsts = last_headers.iter().any(|h| h.to_lowercase().starts_with("strict-transport-security:"));
+            let has_csp = last_headers
+                .iter()
+                .any(|h| h.to_lowercase().starts_with("content-security-policy:"));
+            let has_hsts = last_headers
+                .iter()
+                .any(|h| h.to_lowercase().starts_with("strict-transport-security:"));
 
             results.push(PentestCheckResult {
                 vector: "headers_ratelimit".into(),
@@ -431,7 +453,14 @@ pub async fn run_pentest_vector(
                             && !bl.trim_start().starts_with("<html")
                             && body.lines().any(|l| {
                                 let t = l.trim();
-                                !t.starts_with('#') && t.contains('=') && t.split('=').next().unwrap_or("").chars().all(|c| c.is_ascii_uppercase() || c == '_') && t.split('=').next().unwrap_or("").len() >= 3
+                                !t.starts_with('#')
+                                    && t.contains('=')
+                                    && t.split('=')
+                                        .next()
+                                        .unwrap_or("")
+                                        .chars()
+                                        .all(|c| c.is_ascii_uppercase() || c == '_')
+                                    && t.split('=').next().unwrap_or("").len() >= 3
                             })
                     } else {
                         status == 200 && bl.contains(marker)
@@ -642,13 +671,8 @@ pub async fn run_pentest_vector(
                         .to_string();
                 }
 
-                let signals = analyze_defacement_surface(
-                    &target,
-                    &csp,
-                    &xcto,
-                    &allow_methods,
-                    &html,
-                );
+                let signals =
+                    analyze_defacement_surface(&target, &csp, &xcto, &allow_methods, &html);
                 let vuln = !signals.is_empty();
                 let has_high_signal = signals.iter().any(|s| {
                     s.contains("Métodos de escrita")
@@ -762,13 +786,19 @@ pub fn analyze_defacement_surface(
         ));
     }
     if mixed_content {
-        signals.push("Conteúdo misto: script carregado via HTTP inseguro em página HTTPS".to_string());
+        signals
+            .push("Conteúdo misto: script carregado via HTTP inseguro em página HTTPS".to_string());
     }
 
     if html_lower.contains("type=\"file\"") || html_lower.contains("type='file'") {
-        signals.push("Formulário público com upload de arquivo (<input type=\"file\">) detectado".to_string());
+        signals.push(
+            "Formulário público com upload de arquivo (<input type=\"file\">) detectado"
+                .to_string(),
+        );
     }
-    if html_lower.contains("contenteditable=\"true\"") || html_lower.contains("contenteditable='true'") {
+    if html_lower.contains("contenteditable=\"true\"")
+        || html_lower.contains("contenteditable='true'")
+    {
         signals.push("Elemento editável (contenteditable=\"true\") exposto no HTML".to_string());
     }
 

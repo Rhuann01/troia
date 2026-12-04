@@ -1,4 +1,6 @@
-use super::{build_http_client, make_fingerprint, mask_secret, DiscoveredEvidence, DiscoveredFinding};
+use super::{
+    build_http_client, make_fingerprint, mask_secret, DiscoveredEvidence, DiscoveredFinding,
+};
 use reqwest::Url;
 use serde_json::json;
 use std::collections::HashSet;
@@ -45,13 +47,27 @@ fn extract_api_paths_from_js(js: &str) -> Vec<String> {
     }
 
     // 2. fetch("..."), axios.post("..."), .post("..."), .get("..."), .put("..."), .delete("...")
-    for call in ["fetch(", "axios.get(", "axios.post(", "axios.put(", "axios.patch(", "axios.delete(", ".post(", ".get(", ".put(", ".patch(", ".delete("] {
+    for call in [
+        "fetch(",
+        "axios.get(",
+        "axios.post(",
+        "axios.put(",
+        "axios.patch(",
+        "axios.delete(",
+        ".post(",
+        ".get(",
+        ".put(",
+        ".patch(",
+        ".delete(",
+    ] {
         let mut rest = js;
         while let Some(idx) = rest.find(call) {
             let after = &rest[idx + call.len()..];
             if let Some(arg) = extract_quoted_at(after) {
                 let clean = arg.split("${").next().unwrap_or(&arg).trim_end_matches('/');
-                if (clean.starts_with('/') || clean.starts_with("http://") || clean.starts_with("https://"))
+                if (clean.starts_with('/')
+                    || clean.starts_with("http://")
+                    || clean.starts_with("https://"))
                     && !clean.ends_with(".js")
                     && !clean.ends_with(".css")
                     && !clean.ends_with(".png")
@@ -70,7 +86,12 @@ fn extract_api_paths_from_js(js: &str) -> Vec<String> {
 
 fn extract_js_chunk_refs(js: &str, base_parsed: &Url) -> Vec<String> {
     let mut chunks = Vec::new();
-    for marker in ["assets/", "_next/static/chunks/", "/assets/", "/_next/static/chunks/"] {
+    for marker in [
+        "assets/",
+        "_next/static/chunks/",
+        "/assets/",
+        "/_next/static/chunks/",
+    ] {
         let mut rest = js;
         while let Some(idx) = rest.find(marker) {
             let candidate: String = rest[idx..]
@@ -96,9 +117,21 @@ fn extract_js_chunk_refs(js: &str, base_parsed: &Url) -> Vec<String> {
 fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> {
     let mut hits = Vec::new();
     let patterns: &[(&str, &str, &[&str])] = &[
-        ("Supabase Service Role Key", "critical", &["service_role", "SUPABASE_SERVICE_ROLE"]),
-        ("PostgreSQL Connection String", "critical", &["postgres://", "postgresql://"]),
-        ("MongoDB Connection String", "critical", &["mongodb+srv://", "mongodb://"]),
+        (
+            "Supabase Service Role Key",
+            "critical",
+            &["service_role", "SUPABASE_SERVICE_ROLE"],
+        ),
+        (
+            "PostgreSQL Connection String",
+            "critical",
+            &["postgres://", "postgresql://"],
+        ),
+        (
+            "MongoDB Connection String",
+            "critical",
+            &["mongodb+srv://", "mongodb://"],
+        ),
         ("Stripe Live Secret Key", "critical", &["sk_live_"]),
         ("OpenAI API Key", "critical", &["sk-proj-", "sk-live-"]),
         ("AWS Access Key ID", "high", &["AKIA"]),
@@ -124,24 +157,43 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
     let mut extracted_api_paths = Vec::new();
     let client = build_http_client();
     let Ok(base_parsed) = Url::parse(base_url) else {
-        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
+        return BundleScanResult {
+            findings,
+            collected_js_text,
+            extracted_api_paths,
+        };
     };
 
     let Ok(resp) = client.get(base_url).send().await else {
-        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
+        return BundleScanResult {
+            findings,
+            collected_js_text,
+            extracted_api_paths,
+        };
     };
     let Ok(html) = resp.text().await else {
-        return BundleScanResult { findings, collected_js_text, extracted_api_paths };
+        return BundleScanResult {
+            findings,
+            collected_js_text,
+            extracted_api_paths,
+        };
     };
 
     // Check __NEXT_DATA__ inline SSR JSON for sensitive field leaks
     if let Some(start) = html.find("__NEXT_DATA__") {
         let slice = &html[start..html.len().min(start + 24000)];
         let lower = slice.to_lowercase();
-        let leaked_fields: Vec<&str> = ["password_hash", "service_role", "private_key", "secret_key", "credit_card", "cpf"]
-            .into_iter()
-            .filter(|k| lower.contains(k))
-            .collect();
+        let leaked_fields: Vec<&str> = [
+            "password_hash",
+            "service_role",
+            "private_key",
+            "secret_key",
+            "credit_card",
+            "cpf",
+        ]
+        .into_iter()
+        .filter(|k| lower.contains(k))
+        .collect();
         if !leaked_fields.is_empty() {
             findings.push(DiscoveredFinding {
                 title: format!("Sensitive Fields Leaked in __NEXT_DATA__ ({})", leaked_fields.join(", ")),
@@ -168,12 +220,20 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
     }
 
     // Check React Server Components Flight payload (self.__next_f.push) for sensitive field leaks
-    let rsc_keys = ["password_hash", "service_role", "private_key", "secret_key", "cpf"];
+    let rsc_keys = [
+        "password_hash",
+        "service_role",
+        "private_key",
+        "secret_key",
+        "cpf",
+    ];
     let mut rsc_leaked = Vec::new();
     let mut rsc_search = html.as_str();
     while let Some(pos) = rsc_search.find("self.__next_f.push") {
         let after = &rsc_search[pos..];
-        let end = after.find("</script>").unwrap_or_else(|| after.len().min(24000));
+        let end = after
+            .find("</script>")
+            .unwrap_or_else(|| after.len().min(24000));
         let lower = after[..end].to_lowercase();
         for key in rsc_keys {
             if lower.contains(key) && !rsc_leaked.contains(&key) {
@@ -273,8 +333,11 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
                     }
 
                     // Detect insecure token storage in localStorage
-                    if (js_body.contains("localStorage.setItem") || js_body.contains("sessionStorage.setItem"))
-                        && (js_body.contains("access_token") || js_body.contains("auth_token") || js_body.contains("jwt"))
+                    if (js_body.contains("localStorage.setItem")
+                        || js_body.contains("sessionStorage.setItem"))
+                        && (js_body.contains("access_token")
+                            || js_body.contains("auth_token")
+                            || js_body.contains("jwt"))
                     {
                         findings.push(DiscoveredFinding {
                             title: "Auth Token Stored in localStorage / sessionStorage".into(),
