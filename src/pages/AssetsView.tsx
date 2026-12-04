@@ -19,6 +19,7 @@ import type { Asset, SavedReport } from "../types";
 import { AppleModal } from "../components/apple/AppleModal";
 import { AppleDropdown } from "../components/apple/AppleDropdown";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { useI18n } from "../lib/i18n";
 import { useTroiaActivity } from "../components/apple/ActivityContext";
 import { api } from "../lib/api";
 
@@ -36,6 +37,7 @@ export function AssetsView({
   onReportGenerated,
 }: AssetsViewProps) {
   const { notify } = useAppleToast();
+  const { t } = useI18n();
   const { scanningAssetIds, startScan } = useTroiaActivity();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -240,10 +242,10 @@ export function AssetsView({
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-            Assets
+            {t("assets.title")}
           </h1>
           <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Seus apps locais e sites no ar autorizados para testes
+            {t("assets.subtitle")}
           </p>
         </div>
         <button
@@ -252,7 +254,7 @@ export function AssetsView({
           className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium flex items-center gap-2 shadow-sm"
         >
           <Plus className="h-4 w-4" />
-          Novo Asset
+          {t("assets.new")}
         </button>
       </div>
 

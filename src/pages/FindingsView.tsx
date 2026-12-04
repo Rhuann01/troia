@@ -24,6 +24,7 @@ import { AppleDrawer } from "../components/apple/AppleDrawer";
 import { AppleSelect } from "../components/apple/AppleSelect";
 import { AppleContextMenu } from "../components/apple/AppleContextMenu";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { useI18n } from "../lib/i18n";
 import { useTroiaActivity } from "../components/apple/ActivityContext";
 import { api } from "../lib/api";
 
@@ -59,6 +60,7 @@ export function FindingsView({
   onGoAssets,
 }: FindingsViewProps) {
   const { notify } = useAppleToast();
+  const { t } = useI18n();
   const { retestingFindingIds, startRetestFinding } = useTroiaActivity();
   const [sevFilter, setSevFilter] = useState<string>("all");
   const [assetFilter, setAssetFilter] = useState<string>("all");
@@ -223,10 +225,10 @@ export function FindingsView({
     <div className="space-y-5">
       <div>
         <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-          Findings
+          {t("findings.title")}
         </h1>
         <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-          Visão geral de vulnerabilidades, exposição de bancos e evidências dos seus apps
+          {t("findings.subtitle")}
         </p>
       </div>
 

@@ -14,6 +14,7 @@ import { DashboardView } from "./pages/DashboardView";
 import { ReportsView } from "./pages/ReportsView";
 import { AttackLabView } from "./pages/AttackLabView";
 import { api } from "./lib/api";
+import { I18nProvider, useI18n } from "./lib/i18n";
 import type {
   Asset,
   DashboardStats,
@@ -38,6 +39,7 @@ const INITIAL_STATS: DashboardStats = {
 
 function TroiaShell() {
   const { openLogs } = useTroiaActivity();
+  const { t } = useI18n();
   const [tab, setTab] = useState<NavTab>("dashboard");
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -190,9 +192,9 @@ function TroiaShell() {
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <h1 className="apple-display text-2xl font-bold">Tasks & Scans</h1>
+                    <h1 className="apple-display text-2xl font-bold">{t("tasks.title")}</h1>
                     <p className="text-[13px] text-neutral-500 dark:text-neutral-400">
-                      Histórico de execuções e auditorias realizadas nos seus assets
+                      {t("tasks.subtitle")}
                     </p>
                   </div>
                   <button
@@ -201,14 +203,15 @@ function TroiaShell() {
                     className="apple-card apple-pressable px-3.5 py-2 rounded-xl text-[12px] font-medium flex items-center gap-2"
                   >
                     <Terminal className="h-3.5 w-3.5 text-blue-500" />
-                    Ver logs ao vivo
+                    {t("tasks.liveLogs")}
                   </button>
                 </div>
                 {scans.length === 0 ? (
                   <div className="apple-card rounded-2xl py-14 text-center">
                     <Play className="h-7 w-7 mx-auto text-blue-500 mb-2" />
                     <p className="text-[13px] text-neutral-500">
-                      Nenhum scan executado ainda. Vá em <strong>Assets</strong> e clique em <strong>Rodar Scan Nativo</strong>.
+                      {t("tasks.emptyPrefix")} <strong>{t("tasks.emptyHighlight")}</strong>{" "}
+                      {t("tasks.emptySuffix")}
                     </p>
                   </div>
                 ) : (
@@ -223,7 +226,8 @@ function TroiaShell() {
                             {s.asset_name}
                           </div>
                           <div className="text-[12px] text-neutral-500 mt-0.5">
-                            Perfil: <span className="font-mono">{s.profile}</span> • Módulos: {s.modules.join(", ")}
+                            {t("tasks.profile")}: <span className="font-mono">{s.profile}</span> •{" "}
+                            {t("tasks.modules")}: {s.modules.join(", ")}
                           </div>
                         </div>
                         <div className="flex items-center gap-3">
@@ -231,7 +235,7 @@ function TroiaShell() {
                             {s.status}
                           </span>
                           <span className="text-[13px] font-semibold">
-                            {s.findings_count} achado(s)
+                            {s.findings_count} {t("tasks.findingsCount")}
                           </span>
                         </div>
                       </div>
@@ -242,17 +246,17 @@ function TroiaShell() {
                 {routes.length > 0 && (
                   <div className="space-y-2.5 pt-2">
                     <h2 className="apple-title text-base font-semibold">
-                      Rotas &amp; Endpoints Descobertos ({routes.length})
+                      {t("tasks.routesTitle")} ({routes.length})
                     </h2>
                     <div className="apple-card rounded-2xl overflow-hidden">
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse text-[12px]">
                           <thead>
                             <tr className="border-b border-black/7 dark:border-white/8 text-neutral-500 dark:text-neutral-400">
-                              <th className="py-2.5 px-4 font-medium">URL / Rota</th>
-                              <th className="py-2.5 px-4 font-medium">Origem</th>
-                              <th className="py-2.5 px-4 font-medium">Status</th>
-                              <th className="py-2.5 px-4 font-medium">Retorno</th>
+                              <th className="py-2.5 px-4 font-medium">{t("tasks.col.url")}</th>
+                              <th className="py-2.5 px-4 font-medium">{t("tasks.col.source")}</th>
+                              <th className="py-2.5 px-4 font-medium">{t("tasks.col.status")}</th>
+                              <th className="py-2.5 px-4 font-medium">{t("tasks.col.shape")}</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-black/6 dark:divide-white/6">
@@ -288,15 +292,15 @@ function TroiaShell() {
             {tab === "notifications" && (
               <div className="space-y-4">
                 <div>
-                  <h1 className="apple-display text-2xl font-bold">Notifications</h1>
+                  <h1 className="apple-display text-2xl font-bold">{t("notifications.title")}</h1>
                   <p className="text-[13px] text-neutral-500 dark:text-neutral-400">
-                    Histórico de alertas críticos e conclusão de scans
+                    {t("notifications.subtitle")}
                   </p>
                 </div>
                 {notifications.length === 0 ? (
                   <div className="apple-card rounded-2xl py-14 text-center">
                     <Bell className="h-7 w-7 mx-auto text-neutral-400 mb-2" />
-                    <p className="text-[13px] text-neutral-500">Sem notificações ainda.</p>
+                    <p className="text-[13px] text-neutral-500">{t("notifications.empty")}</p>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -319,7 +323,7 @@ function TroiaShell() {
                             className="apple-pressable px-3 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 text-[12px] flex items-center gap-1"
                           >
                             <Check className="h-3.5 w-3.5" />
-                            Lida
+                            {t("notifications.markRead")}
                           </button>
                         )}
                       </div>
@@ -350,10 +354,12 @@ function TroiaShell() {
 
 export default function App() {
   return (
-    <AppleToastProvider>
-      <TroiaActivityProvider>
-        <TroiaShell />
-      </TroiaActivityProvider>
-    </AppleToastProvider>
+    <I18nProvider>
+      <AppleToastProvider>
+        <TroiaActivityProvider>
+          <TroiaShell />
+        </TroiaActivityProvider>
+      </AppleToastProvider>
+    </I18nProvider>
   );
 }
