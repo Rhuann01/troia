@@ -480,3 +480,35 @@ pub fn audit_local_frontend_files(local_path: &str) -> Vec<DiscoveredFinding> {
 
     findings
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_api_paths_from_js_finds_api_and_graphql_routes() {
+        let js = r#"
+            fetch("/api/users/profile");
+            axios.post('/api/v1/orders?limit=10');
+            const g = "/graphql/v1";
+            const ignored = "/assets/logo.png";
+        "#;
+        let paths = extract_api_paths_from_js(js);
+        assert!(paths.contains(&"/api/users/profile".to_string()));
+        assert!(paths.contains(&"/api/v1/orders".to_string()));
+        assert!(paths.contains(&"/graphql/v1".to_string()));
+        assert!(!paths.iter().any(|p| p.contains("logo.png")));
+    }
+
+    #[test]
+    fn test_find_secret_matches_detects_and_masks_credentials() {
+        let fake_key = ["sk_live_", "dummy_example_value_123456"].concat();
+        let js = format!(r#"const k = "{}";"#, fake_key);
+        let hits = find_secret_matches(&js);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "Stripe Live Secret Key");
+        assert_eq!(hits[0].1, "critical");
+        assert!(!hits[0].2.contains("dummy_example_value_123456"));
+        assert!(hits[0].2.contains("..."));
+    }
+}
