@@ -7,12 +7,15 @@ import {
   Eye,
   FileCode2,
   FileText,
+  FolderGit2,
   Plus,
   Square,
   Trash2,
   X,
 } from "lucide-react";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { AppleSelect } from "../components/apple/AppleSelect";
+import { AppleContextMenu } from "../components/apple/AppleContextMenu";
 import { api } from "../lib/api";
 import type { Asset, SavedReport } from "../types";
 
@@ -36,6 +39,13 @@ export function ReportsView({
   const [preview, setPreview] = useState<SavedReport | null>(
     initialPreviewReport ?? null
   );
+  const [ctxMenu, setCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    targetIds: string[];
+    singleReport?: SavedReport;
+  }>({ open: false, x: 0, y: 0, targetIds: [] });
 
   const loadReports = useCallback(async () => {
     try {
@@ -118,10 +128,11 @@ export function ReportsView({
     }
   };
 
-  const handleDeleteSelected = async () => {
-    if (selectedIds.size === 0) return;
+  const handleDeleteSelected = async (idsOverride?: string[]) => {
+    const ids = idsOverride ?? Array.from(selectedIds);
+    if (ids.length === 0) return;
     try {
-      const count = await api.deleteReports(Array.from(selectedIds));
+      const count = await api.deleteReports(ids);
       setSelectedIds(new Set());
       await loadReports();
       notify({
@@ -168,30 +179,28 @@ export function ReportsView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <AppleSelect
             value={assetFilter}
-            onChange={(e) => setAssetFilter(e.target.value)}
-            className="apple-card px-3 py-2 rounded-xl text-[12px] outline-none"
-          >
-            <option value="all">Todos os Assets (Geral)</option>
-            {assets.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+            onChange={setAssetFilter}
+            options={[
+              { value: "all", label: "Todos os Assets (Geral)", icon: <FolderGit2 className="h-3.5 w-3.5 text-neutral-400" /> },
+              ...assets.map((a) => ({
+                value: a.id,
+                label: a.name,
+                icon: <FolderGit2 className="h-3.5 w-3.5 text-blue-500" />,
+              })),
+            ]}
+          />
 
-          <select
+          <AppleSelect
             value={genFormat}
-            onChange={(e) =>
-              setGenFormat(e.target.value as "html" | "md" | "sarif")
-            }
-            className="apple-card px-3 py-2 rounded-xl text-[12px] outline-none"
-          >
-            <option value="html">HTML (Visual + PDF)</option>
-            <option value="md">Markdown (.md)</option>
-            <option value="sarif">SARIF (.sarif.json)</option>
-          </select>
+            onChange={(v) => setGenFormat(v as "html" | "md" | "sarif")}
+            options={[
+              { value: "html", label: "HTML (Visual e PDF)", icon: <FileText className="h-3.5 w-3.5 text-blue-500" /> },
+              { value: "md", label: "Markdown (.md)", icon: <FileText className="h-3.5 w-3.5 text-emerald-500" /> },
+              { value: "sarif", label: "SARIF (.sarif.json)", icon: <FileCode2 className="h-3.5 w-3.5 text-indigo-500" /> },
+            ]}
+          />
 
           <button
             type="button"
@@ -204,22 +213,6 @@ export function ReportsView({
           </button>
         </div>
       </div>
-
-      {selectedIds.size > 0 && (
-        <div className="apple-card rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3 border border-blue-500/25">
-          <span className="text-[12px] font-medium text-neutral-700 dark:text-neutral-200">
-            {selectedIds.size} relatório(s) selecionado(s)
-          </span>
-          <button
-            type="button"
-            onClick={handleDeleteSelected}
-            className="apple-pressable px-3 py-1.5 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[12px] font-medium flex items-center gap-1.5"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Apagar selecionados
-          </button>
-        </div>
-      )}
 
       <div className="apple-card rounded-2xl overflow-hidden">
         {reports.length === 0 ? (
@@ -265,6 +258,19 @@ export function ReportsView({
                   return (
                     <tr
                       key={r.id}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        const ids = selectedIds.has(r.id)
+                          ? Array.from(selectedIds)
+                          : [r.id];
+                        setCtxMenu({
+                          open: true,
+                          x: e.clientX,
+                          y: e.clientY,
+                          targetIds: ids,
+                          singleReport: ids.length === 1 ? r : undefined,
+                        });
+                      }}
                       className={`hover:bg-black/[0.02] dark:hover:bg-white/[0.02] ${
                         checked ? "bg-blue-500/[0.05]" : ""
                       }`}
@@ -413,6 +419,49 @@ export function ReportsView({
           </div>
         )}
       </AnimatePresence>
+
+      <AppleContextMenu
+        open={ctxMenu.open}
+        x={ctxMenu.x}
+        y={ctxMenu.y}
+        header={
+          ctxMenu.targetIds.length > 1
+            ? `${ctxMenu.targetIds.length} relatórios selecionados`
+            : "Ações do relatório"
+        }
+        onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
+        items={[
+          ...(ctxMenu.singleReport
+            ? [
+                {
+                  id: "view",
+                  label: "Visualizar",
+                  icon: <Eye className="h-3.5 w-3.5 text-blue-500" />,
+                  onSelect: () => setPreview(ctxMenu.singleReport!),
+                },
+                {
+                  id: "download",
+                  label: "Salvar arquivo",
+                  icon: <Download className="h-3.5 w-3.5 text-emerald-500" />,
+                  onSelect: () => handleDownload(ctxMenu.singleReport!),
+                },
+                {
+                  id: "copy",
+                  label: "Copiar conteúdo",
+                  icon: <Copy className="h-3.5 w-3.5 text-indigo-500" />,
+                  onSelect: () => copyContent(ctxMenu.singleReport!.content),
+                },
+              ]
+            : []),
+          {
+            id: "delete",
+            label: ctxMenu.targetIds.length > 1 ? "Apagar selecionados" : "Apagar",
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => handleDeleteSelected(ctxMenu.targetIds),
+          },
+        ]}
+      />
     </div>
   );
 }

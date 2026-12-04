@@ -187,4 +187,6 @@ pub struct PentestCheckResult {
     pub impact_explanation: String,
     pub recommendation: String,
     pub headers_preview: Vec<String>,
+    #[serde(default)]
+    pub latencies_ms: Vec<u64>,
 }

@@ -114,7 +114,7 @@ body {
 }
 
 .apple-glass-popover {
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(28px) saturate(190%);
   -webkit-backdrop-filter: blur(28px) saturate(190%);
   border: 1px solid rgba(0, 0, 0, 0.08);
@@ -122,6 +122,28 @@ body {
     0 18px 40px -12px rgba(0, 0, 0, 0.16),
     0 0 0 0.5px rgba(0, 0, 0, 0.05),
     inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.apple-glass-modal {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+}
+
+.dark .apple-glass-modal {
+  background: rgba(24, 24, 28, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.media-mode-active .media-sensitive {
+  filter: blur(5px);
+  user-select: none;
+  transition: filter 150ms ease;
+}
+
+.media-mode-active .media-sensitive:hover {
+  filter: blur(2px);
 }
 
 .dark .apple-glass-popover {

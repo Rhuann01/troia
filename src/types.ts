@@ -168,4 +168,5 @@ export interface PentestCheckResult {
   impact_explanation: string;
   recommendation: string;
   headers_preview: string[];
+  latencies_ms?: number[];
 }

@@ -27,6 +27,8 @@ fn collect_headers(resp: &reqwest::Response) -> Vec<String> {
         "x-ratelimit-limit",
         "x-ratelimit-remaining",
         "retry-after",
+        "set-cookie",
+        "location",
     ];
     resp.headers()
         .iter()
@@ -126,21 +128,13 @@ pub async fn run_pentest_vector(
                         impact_explanation: "Rotas de API/Admin que retornam JSON sem token permitem que qualquer visitante leia dados internos ou enumere registros.".into(),
                         recommendation: "Exija middleware de autenticação/sessão no backend para retornar 401/403 quando não houver usuário logado.".into(),
                         headers_preview: hdrs,
+                        latencies_ms: vec![latency_ms],
                     });
                 }
             }
         }
         "storage_cors" => {
-            // Non-destructive verification: checks OPTIONS methods, public bucket listing, and CORS reflection
-            // NEVER uploads, overwrites or alters files on the target.
-            let probe_paths = [
-                "",
-                "/api/upload",
-                "/upload",
-                "/storage/v1/bucket",
-                "/assets",
-                "/media",
-            ];
+            let probe_paths = ["", "/api/upload", "/upload", "/storage/v1/bucket", "/assets", "/media"];
             let mut candidates: Vec<String> = probe_paths
                 .iter()
                 .map(|p| format!("{}{}", base, p))
@@ -226,14 +220,14 @@ pub async fn run_pentest_vector(
                             if acac.is_empty() { "-" } else { acac }
                         ),
                         impact_explanation: "Se um endpoint de mídia/upload ou storage aceitar PUT/DELETE ou refletir Origin com credenciais, terceiros podem tentar alterar imagens/arquivos ou ler respostas autenticadas.".into(),
-                        recommendation: "Restrinja Access-Control-Allow-Origin à sua lista exata de domínios, desabilite PUT/DELETE/TRACE públicos e exija auth + validação de MIME/assinatura no upload.".into(),
+                        recommendation: "Restrinja Access-Control-Allow-Origin à sua lista exata de domínios, desabilite PUT/DELETE/TRACE públicos e exija auth + validação de MIME no upload.".into(),
                         headers_preview: hdrs,
+                        latencies_ms: vec![latency_ms],
                     });
                 }
             }
         }
         "db_graphql" => {
-            // Non-destructive GraphQL introspection & Supabase/Firebase public endpoint check
             for gql_path in ["/graphql", "/api/graphql"] {
                 let url = format!("{}{}", base, gql_path);
                 let start = Instant::now();
@@ -268,12 +262,12 @@ pub async fn run_pentest_vector(
                         impact_explanation: "Com Introspection ativa, qualquer pessoa mapeia todas as tabelas, campos sensíveis e mutations do backend.".into(),
                         recommendation: "Desative GraphQL Introspection em produção e exija autenticação nas queries/mutations.".into(),
                         headers_preview: hdrs,
+                        latencies_ms: vec![latency_ms],
                     });
                 }
             }
 
-            // Also check Supabase REST / OpenAPI exposure if local/prod exposes it
-            for rest_path in ["/rest/v1/", "/api/health", "/swagger.json", "/openapi.json"] {
+            for rest_path in ["/rest/v1/", "/swagger.json", "/openapi.json"] {
                 let url = format!("{}{}", base, rest_path);
                 let start = Instant::now();
                 if let Ok(resp) = client.get(&url).send().await {
@@ -304,24 +298,29 @@ pub async fn run_pentest_vector(
                             impact_explanation: "Schemas públicos facilitam a descoberta de rotas administrativas, parâmetros ocultos e modelos de banco.".into(),
                             recommendation: "Proteja documentação OpenAPI/Swagger e endpoints REST internos atrás de autenticação ou VPN.".into(),
                             headers_preview: hdrs,
+                            latencies_ms: vec![latency_ms],
                         });
                     }
                 }
             }
         }
         "headers_ratelimit" => {
-            // Checks security headers and sends 5 lightweight HEAD requests to observe rate-limit reaction
             let mut statuses = Vec::new();
+            let mut latencies = Vec::new();
             let mut last_headers = Vec::new();
-            let mut total_ms = 0u64;
-            for _ in 0..5 {
+            for _ in 0..8 {
                 let start = Instant::now();
                 if let Ok(resp) = client.head(&base).send().await {
-                    total_ms += start.elapsed().as_millis() as u64;
+                    latencies.push(start.elapsed().as_millis() as u64);
                     statuses.push(resp.status().as_u16().to_string());
                     last_headers = collect_headers(&resp);
                 }
             }
+            let avg_ms = if latencies.is_empty() {
+                0
+            } else {
+                latencies.iter().sum::<u64>() / latencies.len() as u64
+            };
             let has_rl_header = last_headers
                 .iter()
                 .any(|h| h.to_lowercase().contains("ratelimit") || h.to_lowercase().contains("retry-after"));
@@ -331,23 +330,272 @@ pub async fn run_pentest_vector(
 
             results.push(PentestCheckResult {
                 vector: "headers_ratelimit".into(),
-                title: "Reação de Headers & Rate-Limit (5 reqs leves)".into(),
+                title: "Burst Controlado (8x HEAD) + Headers de Defesa".into(),
                 target_url: base,
                 status_code: statuses.last().and_then(|s| s.parse().ok()).unwrap_or(0),
-                latency_ms: total_ms / 5,
-                vulnerable: !has_csp || !has_hsts,
-                severity: if !has_csp && !has_hsts { "medium".into() } else { "info".into() },
+                latency_ms: avg_ms,
+                vulnerable: !has_csp || !has_hsts || (!has_rl_header && !hit_429),
+                severity: if !has_csp && !has_hsts { "medium".into() } else { "low".into() },
                 reaction_summary: format!(
-                    "Burst 5x HEAD: [{}] | Rate-Limit header: {} | CSP: {} | HSTS: {}",
+                    "8x HEAD: [{}] | Rate-Limit: {} | CSP: {} | HSTS: {}",
                     statuses.join(", "),
                     if has_rl_header || hit_429 { "Presente" } else { "Não observado" },
                     if has_csp { "Sim" } else { "Ausente" },
                     if has_hsts { "Sim" } else { "Ausente" }
                 ),
                 impact_explanation: "Ausência de CSP/HSTS facilita Clickjacking/XSS e sem Rate-Limit endpoints de login/IA ficam sujeitos a brute-force e abuso de custo.".into(),
-                recommendation: "Configure Content-Security-Policy, Strict-Transport-Security e rate-limiting (ex.: Cloudflare/Nginx/Upstash) nas rotas sensíveis.".into(),
+                recommendation: "Configure Content-Security-Policy, Strict-Transport-Security e rate-limiting (Cloudflare/Nginx/Upstash) nas rotas sensíveis.".into(),
                 headers_preview: last_headers,
+                latencies_ms: latencies,
             });
+        }
+        "clickjacking" => {
+            let start = Instant::now();
+            if let Ok(resp) = client.get(&base).send().await {
+                let latency_ms = start.elapsed().as_millis() as u64;
+                let status = resp.status().as_u16() as i64;
+                let hdrs = collect_headers(&resp);
+                let xfo = resp
+                    .headers()
+                    .get("x-frame-options")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_uppercase();
+                let csp = resp
+                    .headers()
+                    .get("content-security-policy")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_lowercase();
+                let blocks_iframe = xfo.contains("DENY")
+                    || xfo.contains("SAMEORIGIN")
+                    || csp.contains("frame-ancestors");
+
+                results.push(PentestCheckResult {
+                    vector: "clickjacking".into(),
+                    title: if blocks_iframe {
+                        "Protegido contra Clickjacking (Iframe bloqueado)".into()
+                    } else {
+                        "Aceita Iframe Externo (Vulnerável a Clickjacking)".into()
+                    },
+                    target_url: base,
+                    status_code: status,
+                    latency_ms,
+                    vulnerable: !blocks_iframe,
+                    severity: if blocks_iframe { "info".into() } else { "medium".into() },
+                    reaction_summary: if blocks_iframe {
+                        format!(
+                            "Bloqueio ativo (X-Frame-Options: '{}' | CSP frame-ancestors: {}).",
+                            if xfo.is_empty() { "-" } else { &xfo },
+                            if csp.contains("frame-ancestors") { "Sim" } else { "Não" }
+                        )
+                    } else {
+                        "Nem X-Frame-Options nem CSP frame-ancestors foram encontrados. O site aceita ser carregado em iframe.".into()
+                    },
+                    impact_explanation: "Um site malicioso pode carregar sua aplicação num iframe transparente e induzir usuários logados a clicar em botões sem perceber.".into(),
+                    recommendation: "Adicione 'X-Frame-Options: DENY' e 'Content-Security-Policy: frame-ancestors 'none'' na resposta.".into(),
+                    headers_preview: hdrs,
+                    latencies_ms: vec![latency_ms],
+                });
+            }
+        }
+        "dev_leftovers" => {
+            let checks = [
+                ("/.git/HEAD", "ref: refs/", "Repositório .git/HEAD exposto"),
+                ("/.env", "=", "Arquivo .env exposto"),
+                ("/swagger", "swagger", "Swagger UI aberto em dev/prod"),
+                ("/docs", "openapi", "Documentação /docs aberta"),
+                ("/graphiql", "graphiql", "Console GraphiQL aberto"),
+                ("/phpinfo.php", "php version", "phpinfo.php exposto"),
+            ];
+            for (path, marker, label) in checks {
+                let url = format!("{}{}", base, path);
+                let start = Instant::now();
+                if let Ok(resp) = client.get(&url).send().await {
+                    let latency_ms = start.elapsed().as_millis() as u64;
+                    let status = resp.status().as_u16() as i64;
+                    let ct = resp
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    let hdrs = collect_headers(&resp);
+                    let body = resp.text().await.unwrap_or_default();
+                    let bl = body.to_lowercase();
+
+                    let is_real_hit = if path == "/.env" {
+                        status == 200
+                            && !ct.contains("text/html")
+                            && !bl.trim_start().starts_with("<!doctype")
+                            && !bl.trim_start().starts_with("<html")
+                            && body.lines().any(|l| {
+                                let t = l.trim();
+                                !t.starts_with('#') && t.contains('=') && t.split('=').next().unwrap_or("").chars().all(|c| c.is_ascii_uppercase() || c == '_') && t.split('=').next().unwrap_or("").len() >= 3
+                            })
+                    } else {
+                        status == 200 && bl.contains(marker)
+                    };
+
+                    if is_real_hit {
+                        results.push(PentestCheckResult {
+                            vector: "dev_leftovers".into(),
+                            title: label.into(),
+                            target_url: url,
+                            status_code: status,
+                            latency_ms,
+                            vulnerable: true,
+                            severity: if path == "/.env" || path == "/.git/HEAD" { "critical".into() } else { "medium".into() },
+                            reaction_summary: format!("Conteúdo validado em HTTP 200 ({} bytes).", body.len()),
+                            impact_explanation: "Artefatos esquecidos de desenvolvimento vazam segredos, histórico de código ou rotas internas.".into(),
+                            recommendation: "Bloqueie acesso público a arquivos ocultos e desative consoles de debug/docs fora de localhost.".into(),
+                            headers_preview: hdrs,
+                            latencies_ms: vec![latency_ms],
+                        });
+                    }
+                }
+            }
+            if results.is_empty() {
+                results.push(PentestCheckResult {
+                    vector: "dev_leftovers".into(),
+                    title: "Nenhum artefato clássico de dev exposto".into(),
+                    target_url: base,
+                    status_code: 200,
+                    latency_ms: 0,
+                    vulnerable: false,
+                    severity: "info".into(),
+                    reaction_summary: "Verificados /.git/HEAD, /.env, /swagger, /docs, /graphiql e /phpinfo.php sem vazamento real.".into(),
+                    impact_explanation: "Nenhum dos arquivos/consoles clássicos de desenvolvimento respondeu com conteúdo sensível.".into(),
+                    recommendation: "Mantenha SourceMaps (.js.map) e endpoints de debug desativados no build de produção.".into(),
+                    headers_preview: vec![],
+                    latencies_ms: vec![],
+                });
+            }
+        }
+        "cookie_xray" => {
+            let start = Instant::now();
+            if let Ok(resp) = client.get(&base).send().await {
+                let latency_ms = start.elapsed().as_millis() as u64;
+                let status = resp.status().as_u16() as i64;
+                let hdrs = collect_headers(&resp);
+                let cookies: Vec<String> = resp
+                    .headers()
+                    .get_all("set-cookie")
+                    .iter()
+                    .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
+                    .collect();
+
+                if cookies.is_empty() {
+                    results.push(PentestCheckResult {
+                        vector: "cookie_xray".into(),
+                        title: "Nenhum cookie Set-Cookie emitido na rota inicial".into(),
+                        target_url: base,
+                        status_code: status,
+                        latency_ms,
+                        vulnerable: false,
+                        severity: "info".into(),
+                        reaction_summary: "A página inicial não emitiu cookies de sessão (teste também sua rota de login em 'Rota Específica').".into(),
+                        impact_explanation: "Sem cookies emitidos na home, não há flags faltando neste endpoint.".into(),
+                        recommendation: "Garanta que cookies de sessão no login usem HttpOnly, Secure e SameSite=Lax/Strict.".into(),
+                        headers_preview: hdrs,
+                        latencies_ms: vec![latency_ms],
+                    });
+                } else {
+                    for c in cookies {
+                        let cl = c.to_lowercase();
+                        let name = c.split('=').next().unwrap_or("cookie").trim();
+                        let mut missing = Vec::new();
+                        if !cl.contains("httponly") {
+                            missing.push("HttpOnly");
+                        }
+                        if !cl.contains("secure") {
+                            missing.push("Secure");
+                        }
+                        if !cl.contains("samesite") {
+                            missing.push("SameSite");
+                        }
+                        let vuln = !missing.is_empty();
+                        results.push(PentestCheckResult {
+                            vector: "cookie_xray".into(),
+                            title: if vuln {
+                                format!("Cookie '{}' sem flags: {}", name, missing.join(", "))
+                            } else {
+                                format!("Cookie '{}' bem protegido", name)
+                            },
+                            target_url: base.clone(),
+                            status_code: status,
+                            latency_ms,
+                            vulnerable: vuln,
+                            severity: if missing.contains(&"HttpOnly") { "medium".into() } else { "low".into() },
+                            reaction_summary: format!(
+                                "Flags ausentes: {}",
+                                if missing.is_empty() { "Nenhuma".to_string() } else { missing.join(", ") }
+                            ),
+                            impact_explanation: "Cookies sem HttpOnly podem ser lidos via document.cookie em caso de XSS; sem Secure trafegam em HTTP puro; sem SameSite facilitam CSRF.".into(),
+                            recommendation: "Defina 'HttpOnly; Secure; SameSite=Lax' nos cookies de sessão.".into(),
+                            headers_preview: hdrs.clone(),
+                            latencies_ms: vec![latency_ms],
+                        });
+                    }
+                }
+            }
+        }
+        "open_redirect" => {
+            let no_redirect_client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .unwrap_or_else(|_| build_http_client());
+
+            let params = ["next", "redirect", "returnTo", "url"];
+            let mut found = false;
+            for p in params {
+                let url = format!("{}/?{}=https://example.com", base, p);
+                let start = Instant::now();
+                if let Ok(resp) = no_redirect_client.get(&url).send().await {
+                    let latency_ms = start.elapsed().as_millis() as u64;
+                    let status = resp.status().as_u16() as i64;
+                    let loc = resp
+                        .headers()
+                        .get("location")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let hdrs = collect_headers(&resp);
+                    if (300..400).contains(&status) && loc.starts_with("https://example.com") {
+                        found = true;
+                        results.push(PentestCheckResult {
+                            vector: "open_redirect".into(),
+                            title: format!("Open Redirect detectado via parâmetro '?{}='", p),
+                            target_url: url,
+                            status_code: status,
+                            latency_ms,
+                            vulnerable: true,
+                            severity: "medium".into(),
+                            reaction_summary: format!("HTTP {} redirecionou para Location: {}", status, loc),
+                            impact_explanation: "Links do seu domínio podem ser usados para redirecionar vítimas para páginas falsas de phishing.".into(),
+                            recommendation: "Aceite apenas caminhos relativos iniciados com '/' ou valide contra uma allowlist de domínios confiáveis.".into(),
+                            headers_preview: hdrs,
+                            latencies_ms: vec![latency_ms],
+                        });
+                    }
+                }
+            }
+            if !found {
+                results.push(PentestCheckResult {
+                    vector: "open_redirect".into(),
+                    title: "Sem Open Redirect nos parâmetros padrão".into(),
+                    target_url: base,
+                    status_code: 200,
+                    latency_ms: 0,
+                    vulnerable: false,
+                    severity: "info".into(),
+                    reaction_summary: "Parâmetros ?next=, ?redirect=, ?returnTo= e ?url= não redirecionaram para domínio externo.".into(),
+                    impact_explanation: "O alvo não aceitou redirecionamento arbitrário na rota raiz.".into(),
+                    recommendation: "Mantenha validação estrita de URLs de retorno nas rotas de login e OAuth.".into(),
+                    headers_preview: vec![],
+                    latencies_ms: vec![],
+                });
+            }
         }
         _ => return Err(format!("Vetor desconhecido: {}", vector)),
     }

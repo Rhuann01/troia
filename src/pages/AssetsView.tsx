@@ -334,13 +334,13 @@ export function AssetsView({
 
                 <div className="space-y-1.5 text-[12px] text-neutral-600 dark:text-neutral-300">
                   {a.local_path && (
-                    <div className="flex items-center gap-2 font-mono truncate">
+                    <div className="media-sensitive flex items-center gap-2 font-mono truncate">
                       <Folder className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
                       <span className="truncate">{a.local_path}</span>
                     </div>
                   )}
                   {(a.prod_url || a.local_url) && (
-                    <div className="flex items-center gap-2 font-mono truncate">
+                    <div className="media-sensitive flex items-center gap-2 font-mono truncate">
                       <Globe className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
                       <span className="truncate">{a.prod_url || a.local_url}</span>
                     </div>

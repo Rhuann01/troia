@@ -5,6 +5,7 @@ import { Sidebar, type NavTab } from "./components/layout/Sidebar";
 import { Titlebar } from "./components/layout/Titlebar";
 import { AppleToastProvider } from "./components/apple/AppleToast";
 import { TroiaActivityProvider, useTroiaActivity } from "./components/apple/ActivityContext";
+import { CommandPalette } from "./components/apple/CommandPalette";
 import { FindingsView } from "./pages/FindingsView";
 import { AssetsView } from "./pages/AssetsView";
 import { ToolsView } from "./pages/ToolsView";
@@ -46,6 +47,8 @@ function TroiaShell() {
     }
   });
   const [previewReport, setPreviewReport] = useState<SavedReport | null>(null);
+  const [mediaMode, setMediaMode] = useState<boolean>(false);
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
   const [stats, setStats] = useState<DashboardStats>(INITIAL_STATS);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -101,8 +104,23 @@ function TroiaShell() {
     return () => clearTimeout(timer);
   }, [refreshAll, refreshTools]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
-    <div className="troia-window-shell h-screen w-screen flex flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/12">
+    <div
+      className={`troia-window-shell h-screen w-screen flex flex-col overflow-hidden rounded-2xl border border-black/10 dark:border-white/12 ${
+        mediaMode ? "media-mode-active" : ""
+      }`}
+    >
       <Titlebar />
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <Sidebar
@@ -130,6 +148,9 @@ function TroiaShell() {
                 scans={scans}
                 routes={routes}
                 tools={tools}
+                mediaMode={mediaMode}
+                onToggleMediaMode={() => setMediaMode((m) => !m)}
+                onOpenPalette={() => setPaletteOpen(true)}
                 onNavigate={(nextTab) => setTab(nextTab)}
               />
             )}
@@ -137,6 +158,7 @@ function TroiaShell() {
             {tab === "findings" && (
               <FindingsView
                 stats={stats}
+                assets={assets}
                 findings={findings}
                 onRefresh={refreshAll}
                 onGoAssets={() => setTab("assets")}
@@ -313,6 +335,16 @@ function TroiaShell() {
         </AnimatePresence>
         </main>
       </div>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={setTab}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
+        mediaMode={mediaMode}
+        onToggleMediaMode={() => setMediaMode((m) => !m)}
+        onOpenLogs={openLogs}
+      />
     </div>
   );
 }

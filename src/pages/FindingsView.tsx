@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Ban,
   Bug,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   Clock,
   Download,
   Eye,
   FileCode2,
+  FolderGit2,
   Info,
   RotateCw,
   Search,
@@ -15,15 +18,18 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import type { DashboardStats, Evidence, Finding, Severity } from "../types";
+import type { Asset, DashboardStats, Evidence, Finding, Severity } from "../types";
 import { AppleDropdown } from "../components/apple/AppleDropdown";
 import { AppleDrawer } from "../components/apple/AppleDrawer";
+import { AppleSelect } from "../components/apple/AppleSelect";
+import { AppleContextMenu } from "../components/apple/AppleContextMenu";
 import { useAppleToast } from "../components/apple/AppleToast";
 import { useTroiaActivity } from "../components/apple/ActivityContext";
 import { api } from "../lib/api";
 
 interface FindingsViewProps {
   stats: DashboardStats;
+  assets: Asset[];
   findings: Finding[];
   onRefresh: () => void;
   onGoAssets: () => void;
@@ -47,6 +53,7 @@ const STATUS_BADGE: Record<string, string> = {
 
 export function FindingsView({
   stats,
+  assets,
   findings,
   onRefresh,
   onGoAssets,
@@ -54,14 +61,23 @@ export function FindingsView({
   const { notify } = useAppleToast();
   const { retestingFindingIds, startRetestFinding } = useTroiaActivity();
   const [sevFilter, setSevFilter] = useState<string>("all");
+  const [assetFilter, setAssetFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Finding | null>(null);
   const [evidences, setEvidences] = useState<Evidence[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [ctxMenu, setCtxMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    targetIds: string[];
+    singleFinding?: Finding;
+  }>({ open: false, x: 0, y: 0, targetIds: [] });
 
   const filtered = useMemo(() => {
     return findings.filter((f) => {
       if (sevFilter !== "all" && f.severity !== sevFilter) return false;
+      if (assetFilter !== "all" && f.asset_id !== assetFilter) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
         return (
@@ -73,7 +89,7 @@ export function FindingsView({
       }
       return true;
     });
-  }, [findings, sevFilter, search]);
+  }, [findings, sevFilter, assetFilter, search]);
 
   const openDetail = async (f: Finding) => {
     setSelected(f);
@@ -112,23 +128,23 @@ export function FindingsView({
     }
   };
 
-  const batchUpdateStatus = async (status: string) => {
-    if (selectedIds.size === 0) return;
-    await Promise.all(
-      Array.from(selectedIds).map((id) => api.updateFindingStatus(id, status))
-    );
+  const batchUpdateStatus = async (status: string, idsOverride?: string[]) => {
+    const ids = idsOverride ?? Array.from(selectedIds);
+    if (ids.length === 0) return;
+    await Promise.all(ids.map((id) => api.updateFindingStatus(id, status)));
     notify({
       kind: "success",
-      title: "Status atualizado em lote",
-      description: `${selectedIds.size} achado(s) marcado(s) como "${status}".`,
+      title: "Status atualizado",
+      description: `${ids.length} achado(s) marcado(s) como "${status}".`,
     });
     setSelectedIds(new Set());
     onRefresh();
   };
 
-  const batchDelete = async () => {
-    if (selectedIds.size === 0) return;
-    const count = await api.deleteFindings(Array.from(selectedIds));
+  const batchDelete = async (idsOverride?: string[]) => {
+    const ids = idsOverride ?? Array.from(selectedIds);
+    if (ids.length === 0) return;
+    const count = await api.deleteFindings(ids);
     notify({
       kind: "info",
       title: "Achados removidos",
@@ -260,6 +276,18 @@ export function FindingsView({
               </button>
             ))}
           </div>
+          <AppleSelect
+            value={assetFilter}
+            onChange={setAssetFilter}
+            options={[
+              { value: "all", label: "Todos os Assets", icon: <FolderGit2 className="h-3.5 w-3.5 text-neutral-400" /> },
+              ...assets.map((a) => ({
+                value: a.id,
+                label: a.name,
+                icon: <FolderGit2 className="h-3.5 w-3.5 text-blue-500" />,
+              })),
+            ]}
+          />
         </div>
 
         <AppleDropdown
@@ -293,46 +321,6 @@ export function FindingsView({
           ]}
         />
       </div>
-
-      {/* Batch Action Bar */}
-      {selectedIds.size > 0 && (
-        <div className="apple-card rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 border border-blue-500/25">
-          <span className="text-[12px] font-semibold text-neutral-700 dark:text-neutral-200">
-            {selectedIds.size} achado(s) selecionado(s)
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => batchUpdateStatus("confirmed")}
-              className="apple-pressable px-2.5 py-1 rounded-lg bg-rose-500/12 text-rose-600 dark:text-rose-400 text-[12px] font-medium"
-            >
-              Confirmar
-            </button>
-            <button
-              type="button"
-              onClick={() => batchUpdateStatus("fixed")}
-              className="apple-pressable px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[12px] font-medium"
-            >
-              Marcar Corrigido
-            </button>
-            <button
-              type="button"
-              onClick={() => batchUpdateStatus("false_positive")}
-              className="apple-pressable px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/10 text-neutral-600 dark:text-neutral-300 text-[12px] font-medium"
-            >
-              Falso Positivo
-            </button>
-            <button
-              type="button"
-              onClick={batchDelete}
-              className="apple-pressable px-2.5 py-1 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[12px] font-medium flex items-center gap-1"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Apagar
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Findings Table */}
       <div className="apple-card rounded-2xl overflow-hidden min-h-[calc(100vh-20.5rem)] flex flex-col">
@@ -386,6 +374,19 @@ export function FindingsView({
                 {filtered.map((f) => (
                   <tr
                     key={f.id}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      const ids = selectedIds.has(f.id)
+                        ? Array.from(selectedIds)
+                        : [f.id];
+                      setCtxMenu({
+                        open: true,
+                        x: e.clientX,
+                        y: e.clientY,
+                        targetIds: ids,
+                        singleFinding: ids.length === 1 ? f : undefined,
+                      });
+                    }}
                     className={`hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${
                       selectedIds.has(f.id) ? "bg-blue-500/[0.05]" : ""
                     }`}
@@ -430,7 +431,7 @@ export function FindingsView({
                     <td className="py-3.5 px-4 align-top">
                       <span
                         title={f.target}
-                        className="inline-block max-w-[260px] truncate text-[12px] px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/8 font-mono text-neutral-700 dark:text-neutral-300"
+                        className="media-sensitive inline-block max-w-[260px] truncate text-[12px] px-2.5 py-1 rounded-lg bg-black/5 dark:bg-white/8 font-mono text-neutral-700 dark:text-neutral-300"
                       >
                         {f.target}
                       </span>
@@ -574,6 +575,61 @@ export function FindingsView({
           </div>
         )}
       </AppleDrawer>
+
+      <AppleContextMenu
+        open={ctxMenu.open}
+        x={ctxMenu.x}
+        y={ctxMenu.y}
+        header={
+          ctxMenu.targetIds.length > 1
+            ? `${ctxMenu.targetIds.length} achados selecionados`
+            : "Ações do achado"
+        }
+        onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
+        items={[
+          ...(ctxMenu.singleFinding
+            ? [
+                {
+                  id: "view",
+                  label: "Ver detalhes",
+                  icon: <Eye className="h-3.5 w-3.5 text-blue-500" />,
+                  onSelect: () => openDetail(ctxMenu.singleFinding!),
+                },
+                {
+                  id: "retest",
+                  label: "Re-testar agora",
+                  icon: <RotateCw className="h-3.5 w-3.5 text-indigo-500" />,
+                  onSelect: () => startRetestFinding(ctxMenu.singleFinding!, onRefresh),
+                },
+              ]
+            : []),
+          {
+            id: "confirm",
+            label: "Confirmar",
+            icon: <ShieldAlert className="h-3.5 w-3.5 text-rose-500" />,
+            onSelect: () => batchUpdateStatus("confirmed", ctxMenu.targetIds),
+          },
+          {
+            id: "fixed",
+            label: "Marcar corrigido",
+            icon: <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />,
+            onSelect: () => batchUpdateStatus("fixed", ctxMenu.targetIds),
+          },
+          {
+            id: "fp",
+            label: "Falso positivo",
+            icon: <Ban className="h-3.5 w-3.5 text-neutral-500" />,
+            onSelect: () => batchUpdateStatus("false_positive", ctxMenu.targetIds),
+          },
+          {
+            id: "delete",
+            label: ctxMenu.targetIds.length > 1 ? "Apagar selecionados" : "Apagar",
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => batchDelete(ctxMenu.targetIds),
+          },
+        ]}
+      />
     </div>
   );
 }
