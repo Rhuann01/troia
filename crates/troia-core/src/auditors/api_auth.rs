@@ -1,4 +1,6 @@
-use super::{build_http_client, is_url_in_whitelist, make_fingerprint, DiscoveredEvidence, DiscoveredFinding};
+use super::{
+    build_http_client, is_url_in_whitelist, make_fingerprint, DiscoveredEvidence, DiscoveredFinding,
+};
 use crate::models::{Asset, RouteRecord};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -59,7 +61,11 @@ async fn login_with_password(
 
     ResolvedSession {
         bearer,
-        cookie: if cookie.is_empty() { None } else { Some(cookie) },
+        cookie: if cookie.is_empty() {
+            None
+        } else {
+            Some(cookie)
+        },
     }
 }
 
@@ -75,16 +81,24 @@ async fn resolve_sessions(
         if let Some(login_url) = cfg.login_url.as_deref().filter(|s| !s.trim().is_empty()) {
             let sess_a = match (
                 cfg.user_a_email.as_deref().filter(|s| !s.trim().is_empty()),
-                cfg.user_a_password.as_deref().filter(|s| !s.trim().is_empty()),
+                cfg.user_a_password
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty()),
             ) {
-                (Some(e), Some(p)) => login_with_password(client, base, login_url.trim(), e.trim(), p).await,
+                (Some(e), Some(p)) => {
+                    login_with_password(client, base, login_url.trim(), e.trim(), p).await
+                }
                 _ => ResolvedSession::default(),
             };
             let sess_b = match (
                 cfg.user_b_email.as_deref().filter(|s| !s.trim().is_empty()),
-                cfg.user_b_password.as_deref().filter(|s| !s.trim().is_empty()),
+                cfg.user_b_password
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty()),
             ) {
-                (Some(e), Some(p)) => login_with_password(client, base, login_url.trim(), e.trim(), p).await,
+                (Some(e), Some(p)) => {
+                    login_with_password(client, base, login_url.trim(), e.trim(), p).await
+                }
                 _ => ResolvedSession::default(),
             };
             return (sess_a, sess_b);
@@ -116,7 +130,10 @@ async fn resolve_sessions(
     )
 }
 
-fn apply_session(mut req: reqwest::RequestBuilder, sess: &ResolvedSession) -> reqwest::RequestBuilder {
+fn apply_session(
+    mut req: reqwest::RequestBuilder,
+    sess: &ResolvedSession,
+) -> reqwest::RequestBuilder {
     if let Some(b) = &sess.bearer {
         req = req.header("Authorization", format!("Bearer {}", b.trim()));
     }
@@ -140,7 +157,10 @@ fn collect_code_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = entry.path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if p.is_dir() {
-            if matches!(name, "node_modules" | ".next" | "target" | ".git" | "dist" | "build") {
+            if matches!(
+                name,
+                "node_modules" | ".next" | "target" | ".git" | "dist" | "build"
+            ) {
                 continue;
             }
             collect_code_files(&p, out);
@@ -181,7 +201,9 @@ fn has_auth_check(content: &str) -> bool {
     markers.iter().any(|m| content.contains(m))
 }
 
-pub fn audit_local_api_and_actions(local_path: &str) -> (Vec<DiscoveredFinding>, Vec<DiscoveredRoute>) {
+pub fn audit_local_api_and_actions(
+    local_path: &str,
+) -> (Vec<DiscoveredFinding>, Vec<DiscoveredRoute>) {
     let mut findings = Vec::new();
     let mut routes = Vec::new();
     let root = Path::new(local_path);
@@ -331,7 +353,8 @@ pub async fn audit_runtime_api_auth(
 
     // 1. Probe discovered routes without auth (correlated with local file_path)
     for r in discovered_routes.iter().take(15) {
-        if r.api_path.contains('[') || r.api_path.contains("health") || r.api_path.contains("auth") {
+        if r.api_path.contains('[') || r.api_path.contains("health") || r.api_path.contains("auth")
+        {
             continue;
         }
         let url = format!("{}{}", base, r.api_path);
@@ -396,7 +419,8 @@ pub async fn audit_runtime_api_auth(
                         .map(|seg| if seg.starts_with('[') { sample_id } else { seg })
                         .collect::<Vec<_>>()
                         .join("/");
-                    candidate_urls.push((format!("{}{}", base, replaced), Some(r.file_path.clone())));
+                    candidate_urls
+                        .push((format!("{}{}", base, replaced), Some(r.file_path.clone())));
                 }
             }
             if candidate_urls.is_empty() {
@@ -445,13 +469,17 @@ pub async fn audit_runtime_api_auth(
             if resp.status().is_success() {
                 findings.push(DiscoveredFinding {
                     title: "Broken Function Level Auth: User A Accessed /api/admin".into(),
-                    description: "Um usuário comum (Usuário A) recebeu HTTP 200 em /api/admin.".into(),
+                    description: "Um usuário comum (Usuário A) recebeu HTTP 200 em /api/admin."
+                        .into(),
                     category: "API & Auth".into(),
                     severity: "critical".into(),
                     tool: "troia-api".into(),
                     target: admin_url.clone(),
                     file_location: None,
-                    remediation: Some("Exija verificação explícita de role === 'admin' no middleware/handler.".into()),
+                    remediation: Some(
+                        "Exija verificação explícita de role === 'admin' no middleware/handler."
+                            .into(),
+                    ),
                     fingerprint: make_fingerprint(&["bfla-admin", &admin_url]),
                     evidences: vec![DiscoveredEvidence {
                         kind: "bfla_probe".into(),
@@ -555,9 +583,11 @@ fn route_probe_priority(class: &str) -> u8 {
 fn is_public_api_path(url: &str) -> bool {
     let lower = url.to_lowercase();
     let path_only = lower.split(['?', '#']).next().unwrap_or(&lower);
-    ["/health", "/status", "/public", "/login", "/auth/", "/oauth"]
-        .iter()
-        .any(|p| path_only.contains(p))
+    [
+        "/health", "/status", "/public", "/login", "/auth/", "/oauth",
+    ]
+    .iter()
+    .any(|p| path_only.contains(p))
 }
 
 fn decode_base64url(input: &str) -> Option<Vec<u8>> {
@@ -785,7 +815,10 @@ pub async fn probe_discovered_routes_and_graphql(
             // Flag sensitive-looking API/admin routes returning 200 JSON without auth
             if status == 200
                 && raw_shape.starts_with("JSON")
-                && (lower.contains("/api/") || lower.contains("/admin") || lower.contains("/users") || lower.contains("/orders"))
+                && (lower.contains("/api/")
+                    || lower.contains("/admin")
+                    || lower.contains("/users")
+                    || lower.contains("/orders"))
                 && !is_public_api_path(&full_url)
             {
                 findings.push(DiscoveredFinding {
@@ -799,7 +832,10 @@ pub async fn probe_discovered_routes_and_graphql(
                     tool: format!("troia-chain-{}", source),
                     target: full_url.clone(),
                     file_location: None,
-                    remediation: Some("Proteja esta rota com middleware de autenticação/autorização no backend.".into()),
+                    remediation: Some(
+                        "Proteja esta rota com middleware de autenticação/autorização no backend."
+                            .into(),
+                    ),
                     fingerprint: make_fingerprint(&["chained-unauth", &full_url]),
                     evidences: vec![DiscoveredEvidence {
                         kind: "chained_route".into(),
@@ -1012,7 +1048,8 @@ pub async fn replay_har_entries(
                 created_at: String::new(),
             });
 
-            if status == 200 && raw_shape.starts_with("JSON") && !is_public_api_path(&req_item.url) {
+            if status == 200 && raw_shape.starts_with("JSON") && !is_public_api_path(&req_item.url)
+            {
                 findings.push(DiscoveredFinding {
                     title: format!(
                         "Unauthenticated API Replay Returned 200 JSON ({} {})",
@@ -1107,14 +1144,38 @@ mod tests {
 
     #[test]
     fn test_classify_route() {
-        assert_eq!(classify_route("https://app.test/login", "text/html"), "auth");
-        assert_eq!(classify_route("https://app.test/api/auth/session", "application/json"), "auth");
-        assert_eq!(classify_route("https://app.test/admin/users", "text/html"), "admin");
-        assert_eq!(classify_route("https://app.test/api/v1/items", "application/json"), "api");
+        assert_eq!(
+            classify_route("https://app.test/login", "text/html"),
+            "auth"
+        );
+        assert_eq!(
+            classify_route("https://app.test/api/auth/session", "application/json"),
+            "auth"
+        );
+        assert_eq!(
+            classify_route("https://app.test/admin/users", "text/html"),
+            "admin"
+        );
+        assert_eq!(
+            classify_route("https://app.test/api/v1/items", "application/json"),
+            "api"
+        );
         assert_eq!(classify_route("https://app.test/orders/42", ""), "data");
-        assert_eq!(classify_route("https://app.test/static/admin.js?v=1", "application/javascript"), "static");
-        assert_eq!(classify_route("https://app.test/fonts/inter.woff2", "font/woff2"), "static");
-        assert_eq!(classify_route("https://app.test/about", "text/html"), "page");
+        assert_eq!(
+            classify_route(
+                "https://app.test/static/admin.js?v=1",
+                "application/javascript"
+            ),
+            "static"
+        );
+        assert_eq!(
+            classify_route("https://app.test/fonts/inter.woff2", "font/woff2"),
+            "static"
+        );
+        assert_eq!(
+            classify_route("https://app.test/about", "text/html"),
+            "page"
+        );
     }
 
     #[test]
@@ -1124,9 +1185,15 @@ mod tests {
         let tok = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiIxMjMiLCJwYXNzd29yZCI6ImxlYWsifQ.";
         let findings = audit_jwt_token(tok, "https://app.test");
         assert_eq!(findings.len(), 3);
-        assert!(findings.iter().any(|f| f.severity == "critical" && f.title.contains("none")));
-        assert!(findings.iter().any(|f| f.severity == "medium" && f.title.contains("exp")));
-        assert!(findings.iter().any(|f| f.severity == "high" && f.title.contains("Sensitive")));
+        assert!(findings
+            .iter()
+            .any(|f| f.severity == "critical" && f.title.contains("none")));
+        assert!(findings
+            .iter()
+            .any(|f| f.severity == "medium" && f.title.contains("exp")));
+        assert!(findings
+            .iter()
+            .any(|f| f.severity == "high" && f.title.contains("Sensitive")));
     }
 
     #[test]
@@ -1162,6 +1229,8 @@ mod tests {
         };
         let reqs = extract_har_requests(&har, &asset);
         assert_eq!(reqs.len(), 25);
-        assert!(reqs.iter().all(|r| r.url.contains("allowed.test/api/item/")));
+        assert!(reqs
+            .iter()
+            .all(|r| r.url.contains("allowed.test/api/item/")));
     }
 }

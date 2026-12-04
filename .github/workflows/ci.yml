@@ -46,6 +46,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
       - name: Prepare frontendDist placeholder for Tauri build script
         run: mkdir -p dist && touch dist/index.html
 

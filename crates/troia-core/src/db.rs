@@ -81,8 +81,7 @@ impl Database {
             let wl_json: String = row.get(5)?;
             let whitelist: Vec<String> = serde_json::from_str(&wl_json).unwrap_or_default();
             let auth_json: String = row.get(7)?;
-            let auth_config: AssetAuthConfig =
-                serde_json::from_str(&auth_json).unwrap_or_default();
+            let auth_config: AssetAuthConfig = serde_json::from_str(&auth_json).unwrap_or_default();
             let stack_json: String = row.get(8)?;
             let tech_stack: Vec<String> = serde_json::from_str(&stack_json).unwrap_or_default();
             Ok(Asset {
@@ -136,7 +135,8 @@ impl Database {
 
     pub fn delete_asset(&self, id: &str) -> Result<()> {
         let _ = self.clear_asset_results(id);
-        self.conn.execute("DELETE FROM assets WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM assets WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -204,8 +204,10 @@ impl Database {
         );
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let params_refs: Vec<&dyn rusqlite::ToSql> =
-            bind_values.iter().map(|s| s as &dyn rusqlite::ToSql).collect();
+        let params_refs: Vec<&dyn rusqlite::ToSql> = bind_values
+            .iter()
+            .map(|s| s as &dyn rusqlite::ToSql)
+            .collect();
 
         let rows = stmt.query_map(params_refs.as_slice(), |row| {
             Ok(Finding {
@@ -347,9 +349,9 @@ impl Database {
             [],
             |r| r.get(0),
         )?;
-        let assets_count: i64 =
-            self.conn
-                .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))?;
+        let assets_count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM assets", [], |r| r.get(0))?;
         let unread_notifications: i64 = self.conn.query_row(
             "SELECT COUNT(*) FROM notifications WHERE read = 0",
             [],
@@ -411,8 +413,12 @@ impl Database {
             "DELETE FROM notifications WHERE finding_id IN (SELECT id FROM findings WHERE asset_id = ?1)",
             params![asset_id],
         )?;
-        self.conn.execute("DELETE FROM findings WHERE asset_id = ?1", params![asset_id])?;
-        self.conn.execute("DELETE FROM scans WHERE asset_id = ?1", params![asset_id])?;
+        self.conn.execute(
+            "DELETE FROM findings WHERE asset_id = ?1",
+            params![asset_id],
+        )?;
+        self.conn
+            .execute("DELETE FROM scans WHERE asset_id = ?1", params![asset_id])?;
         self.conn.execute(
             "DELETE FROM discovered_routes WHERE asset_id = ?1",
             params![asset_id],
@@ -497,7 +503,8 @@ impl Database {
                     id
                 ],
             )?;
-            self.conn.execute("DELETE FROM evidence WHERE finding_id = ?1", params![id])?;
+            self.conn
+                .execute("DELETE FROM evidence WHERE finding_id = ?1", params![id])?;
             id
         } else {
             let id = Uuid::new_v4().to_string();

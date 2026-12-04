@@ -56,10 +56,7 @@ fn extract_firebase_rtdb_url(text: &str) -> Option<String> {
     None
 }
 
-pub async fn audit_supabase_exposure(
-    supabase_url: &str,
-    anon_key: &str,
-) -> Vec<DiscoveredFinding> {
+pub async fn audit_supabase_exposure(supabase_url: &str, anon_key: &str) -> Vec<DiscoveredFinding> {
     let mut findings = Vec::new();
     let client = build_http_client();
     let base = supabase_url.trim_end_matches('/');
@@ -199,11 +196,7 @@ pub async fn audit_supabase_exposure(
                             .map(|o| o.keys().cloned().collect())
                             .unwrap_or_default();
 
-                        let row_count = content_range
-                            .split('/')
-                            .nth(1)
-                            .unwrap_or("?")
-                            .to_string();
+                        let row_count = content_range.split('/').nth(1).unwrap_or("?").to_string();
 
                         findings.push(DiscoveredFinding {
                             title: format!(

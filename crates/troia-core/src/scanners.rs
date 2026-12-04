@@ -167,7 +167,10 @@ pub fn parse_nuclei_jsonl(raw: &str) -> Vec<DiscoveredFinding> {
         };
         let template_id = v["template-id"].as_str().unwrap_or("nuclei-template");
         let name = v["info"]["name"].as_str().unwrap_or(template_id);
-        let sev = v["info"]["severity"].as_str().unwrap_or("info").to_lowercase();
+        let sev = v["info"]["severity"]
+            .as_str()
+            .unwrap_or("info")
+            .to_lowercase();
         let matched_at = v["matched-at"].as_str().unwrap_or("");
         let desc = v["info"]["description"]
             .as_str()
@@ -181,12 +184,15 @@ pub fn parse_nuclei_jsonl(raw: &str) -> Vec<DiscoveredFinding> {
             tool: "nuclei".into(),
             target: matched_at.to_string(),
             file_location: None,
-            remediation: Some("Verifique a configuração ou CVE reportado pelo template Nuclei.".into()),
+            remediation: Some(
+                "Verifique a configuração ou CVE reportado pelo template Nuclei.".into(),
+            ),
             fingerprint: make_fingerprint(&["nuclei", template_id, matched_at]),
             evidences: vec![DiscoveredEvidence {
                 kind: "nuclei".into(),
                 summary: format!("{} em {}", template_id, matched_at),
-                payload_json: json!({ "template_id": template_id, "matched_at": matched_at }).to_string(),
+                payload_json: json!({ "template_id": template_id, "matched_at": matched_at })
+                    .to_string(),
                 masked: false,
             }],
         });
@@ -212,9 +218,8 @@ pub fn parse_nmap_open_ports(raw: &str, host: &str) -> Vec<DiscoveredFinding> {
             .and_then(|p| p.trim().parse::<u16>().ok())
             .is_some_and(|port| matches!(port, 80 | 443 | 8080 | 8443))
     });
-    let is_cloudflare_proxy = host.ends_with(".trycloudflare.com")
-        || host.contains("cloudflare")
-        || only_cf_edge_ports;
+    let is_cloudflare_proxy =
+        host.ends_with(".trycloudflare.com") || host.contains("cloudflare") || only_cf_edge_ports;
 
     let title = if is_cloudflare_proxy {
         format!(
@@ -293,7 +298,10 @@ pub fn parse_checkov_json(raw: &str, target: &str) -> Vec<DiscoveredFinding> {
         vec![&root]
     };
     for block in blocks {
-        let Some(failed) = block.pointer("/results/failed_checks").and_then(|v| v.as_array()) else {
+        let Some(failed) = block
+            .pointer("/results/failed_checks")
+            .and_then(|v| v.as_array())
+        else {
             continue;
         };
         for c in failed.iter().take(25) {
@@ -330,7 +338,13 @@ pub async fn run_recon_discovery(
     let mut urls: Vec<(String, String)> = Vec::new();
 
     // 1. Katana crawler (HTML + JS endpoints)
-    if let Some(out) = run_cmd_timeout("katana", &["-u", target_url, "-d", "2", "-jc", "-silent"], 45).await {
+    if let Some(out) = run_cmd_timeout(
+        "katana",
+        &["-u", target_url, "-d", "2", "-jc", "-silent"],
+        45,
+    )
+    .await
+    {
         for u in parse_katana_urls(&out) {
             urls.push((u, "katana".into()));
         }
@@ -346,7 +360,20 @@ pub async fn run_recon_discovery(
     let depth = if profile == "active_local" { "2" } else { "1" };
     if let Some(out) = run_cmd_timeout(
         "feroxbuster",
-        &["-u", target_url, "-w", &wl_str, "-d", depth, "--silent", "--no-state", "-t", "10", "-s", "200,301,302,401,403"],
+        &[
+            "-u",
+            target_url,
+            "-w",
+            &wl_str,
+            "-d",
+            depth,
+            "--silent",
+            "--no-state",
+            "-t",
+            "10",
+            "-s",
+            "200,301,302,401,403",
+        ],
         35,
     )
     .await
@@ -362,9 +389,20 @@ pub async fn run_recon_discovery(
     // 3. Subfinder + HTTPx on non-localhost public domains
     if let Ok(parsed) = Url::parse(target_url) {
         if let Some(host) = parsed.host_str() {
-            if host != "localhost" && host != "127.0.0.1" && host.contains('.') && !host.ends_with(".trycloudflare.com") {
-                if let Some(sub_out) = run_cmd_timeout("subfinder", &["-d", host, "-silent"], 30).await {
-                    let subs: Vec<String> = sub_out.lines().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).take(15).collect();
+            if host != "localhost"
+                && host != "127.0.0.1"
+                && host.contains('.')
+                && !host.ends_with(".trycloudflare.com")
+            {
+                if let Some(sub_out) =
+                    run_cmd_timeout("subfinder", &["-d", host, "-silent"], 30).await
+                {
+                    let subs: Vec<String> = sub_out
+                        .lines()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .take(15)
+                        .collect();
                     if subs.len() > 1 {
                         findings.push(DiscoveredFinding {
                             title: format!("Subdomains Discovered ({} on {})", subs.len(), host),
@@ -403,7 +441,16 @@ pub async fn run_external_scanners(
     if let Some(lp) = asset.local_path.as_deref() {
         if let Some(out) = run_cmd_timeout(
             "gitleaks",
-            &["detect", "--source", lp, "--report-format", "json", "--report-path", "-", "--no-banner"],
+            &[
+                "detect",
+                "--source",
+                lp,
+                "--report-format",
+                "json",
+                "--report-path",
+                "-",
+                "--no-banner",
+            ],
             45,
         )
         .await
@@ -411,15 +458,24 @@ pub async fn run_external_scanners(
             findings.extend(parse_gitleaks_json(&out, lp));
         }
 
-        if let Some(out) = run_cmd_timeout("trivy", &["fs", lp, "--format", "json", "--quiet"], 90).await {
+        if let Some(out) =
+            run_cmd_timeout("trivy", &["fs", lp, "--format", "json", "--quiet"], 90).await
+        {
             findings.extend(parse_trivy_json(&out, lp));
         }
 
-        if let Some(out) = run_cmd_timeout("semgrep", &["scan", "--json", "--quiet", lp], 90).await {
+        if let Some(out) = run_cmd_timeout("semgrep", &["scan", "--json", "--quiet", lp], 90).await
+        {
             findings.extend(parse_semgrep_json(&out, lp));
         }
 
-        if let Some(out) = run_cmd_timeout("checkov", &["-d", lp, "-o", "json", "--quiet", "--compact"], 60).await {
+        if let Some(out) = run_cmd_timeout(
+            "checkov",
+            &["-d", lp, "-o", "json", "--quiet", "--compact"],
+            60,
+        )
+        .await
+        {
             findings.extend(parse_checkov_json(&out, lp));
         }
     }
@@ -430,9 +486,25 @@ pub async fn run_external_scanners(
         discovered_urls.extend(recon_urls);
 
         let args: Vec<&str> = if profile == "passive_prod" {
-            vec!["-u", url, "-jsonl", "-silent", "-severity", "critical,high,medium", "-tags", "exposure,misconfig,panel"]
+            vec![
+                "-u",
+                url,
+                "-jsonl",
+                "-silent",
+                "-severity",
+                "critical,high,medium",
+                "-tags",
+                "exposure,misconfig,panel",
+            ]
         } else {
-            vec!["-u", url, "-jsonl", "-silent", "-severity", "critical,high,medium"]
+            vec![
+                "-u",
+                url,
+                "-jsonl",
+                "-silent",
+                "-severity",
+                "critical,high,medium",
+            ]
         };
         if let Some(out) = run_cmd_timeout("nuclei", &args, 120).await {
             findings.extend(parse_nuclei_jsonl(&out));

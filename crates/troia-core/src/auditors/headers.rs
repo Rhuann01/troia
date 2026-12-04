@@ -177,16 +177,41 @@ pub async fn audit_headers_and_exposed_files(
     // 2. Exposed sensitive files & debug endpoints
     let paths: &[(&str, &str, &str, &str)] = if profile == "active_local" {
         &[
-            ("/.env", "Exposed .env File", "critical", "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|="),
-            ("/.git/config", "Exposed .git/config Repository", "high", "[core]"),
-            ("/swagger.json", "Exposed Swagger/OpenAPI Spec", "low", "openapi"),
+            (
+                "/.env",
+                "Exposed .env File",
+                "critical",
+                "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|=",
+            ),
+            (
+                "/.git/config",
+                "Exposed .git/config Repository",
+                "high",
+                "[core]",
+            ),
+            (
+                "/swagger.json",
+                "Exposed Swagger/OpenAPI Spec",
+                "low",
+                "openapi",
+            ),
             ("/openapi.json", "Exposed OpenAPI Spec", "low", "openapi"),
             ("/.DS_Store", "Exposed .DS_Store File", "low", "Bud1"),
         ]
     } else {
         &[
-            ("/.env", "Exposed .env File", "critical", "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|="),
-            ("/.git/config", "Exposed .git/config Repository", "high", "[core]"),
+            (
+                "/.env",
+                "Exposed .env File",
+                "critical",
+                "APP_KEY|DATABASE_URL|SUPABASE|SECRET|PASSWORD|=",
+            ),
+            (
+                "/.git/config",
+                "Exposed .git/config Repository",
+                "high",
+                "[core]",
+            ),
         ]
     };
 
@@ -206,9 +231,7 @@ pub async fn audit_headers_and_exposed_files(
                     let is_exposed = if *path == "/.env" {
                         is_valid_env_response(&content_type, &body)
                     } else {
-                        let matched = marker
-                            .split('|')
-                            .any(|m| !m.is_empty() && body.contains(m));
+                        let matched = marker.split('|').any(|m| !m.is_empty() && body.contains(m));
                         let trimmed_lower = body.trim_start().to_lowercase();
                         matched
                             && !trimmed_lower.starts_with("<!doctype")

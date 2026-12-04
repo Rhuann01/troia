@@ -59,9 +59,12 @@ fn extract_clean_version(raw: &str) -> Option<String> {
             continue;
         }
         // Skip ASCII art banners
-        let is_art = t
-            .chars()
-            .all(|c| matches!(c, '_' | '-' | '|' | '/' | '\\' | ' ' | '.' | ',' | '(' | ')' | '`'));
+        let is_art = t.chars().all(|c| {
+            matches!(
+                c,
+                '_' | '-' | '|' | '/' | '\\' | ' ' | '.' | ',' | '(' | ')' | '`'
+            )
+        });
         if is_art {
             continue;
         }
@@ -222,22 +225,102 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
     ];
 
     let external = [
-        ("nmap", "Nmap", "Recon & Network", "Scan rápido de portas abertas (-F --open) no host alvo."),
-        ("naabu", "Naabu", "Recon & Network", "Descoberta rápida de portas TCP abertas para reconhecimento."),
-        ("subfinder", "Subfinder", "Recon & Network", "Enumeração passiva de subdomínios em domínios públicos."),
-        ("dnsx", "DNSx", "Recon & Network", "Resolução e enumeração rápida de registros DNS (A, AAAA, CNAME, MX, TXT)."),
-        ("httpx", "HTTPx", "Recon & Network", "Probe HTTP/S e detecção de stack tecnológica e status."),
-        ("feroxbuster", "Feroxbuster", "Recon & Network", "Fuzzing de rotas ocultas (/admin, /api, /swagger, backups)."),
-        ("katana", "Katana", "Web & DAST", "Crawler HTML e JS (-d 2 -jc) para mapear endpoints e rotas."),
-        ("nuclei", "Nuclei", "Web & DAST", "Scanner DAST por templates (exposures, misconfigs, painéis e CVEs)."),
-        ("testssl.sh", "testssl.sh", "Web & DAST", "Auditoria de TLS/SSL, cifras fracas, protocolos obsoletos e certificados."),
-        ("semgrep", "Semgrep", "Code & SAST", "Análise estática (SAST) multi-linguagem no código-fonte local."),
-        ("gitleaks", "Gitleaks", "Secrets & Frontend", "Detecção de credenciais e chaves no repositório local e histórico Git."),
-        ("trufflehog", "TruffleHog", "Secrets & Frontend", "Varredura de segredos verificados em repositórios Git e arquivos locais."),
-        ("trivy", "Trivy", "Supply Chain & Infra", "Scan de CVEs em dependências e IaC via trivy fs no projeto local."),
-        ("checkov", "Checkov", "Supply Chain & Infra", "Auditoria estática de IaC (Dockerfiles, Compose, Terraform e K8s)."),
-        ("mitmdump", "mitmproxy (mitmdump)", "API & Auth", "Proxy interceptador headless para captura de tráfego HTTP/S e exportação HAR."),
-        ("promptfoo", "Promptfoo", "AI / LLM Security", "Avaliação e red-teaming de LLMs (Prompt Injection, RAG leaks e OWASP LLM)."),
+        (
+            "nmap",
+            "Nmap",
+            "Recon & Network",
+            "Scan rápido de portas abertas (-F --open) no host alvo.",
+        ),
+        (
+            "naabu",
+            "Naabu",
+            "Recon & Network",
+            "Descoberta rápida de portas TCP abertas para reconhecimento.",
+        ),
+        (
+            "subfinder",
+            "Subfinder",
+            "Recon & Network",
+            "Enumeração passiva de subdomínios em domínios públicos.",
+        ),
+        (
+            "dnsx",
+            "DNSx",
+            "Recon & Network",
+            "Resolução e enumeração rápida de registros DNS (A, AAAA, CNAME, MX, TXT).",
+        ),
+        (
+            "httpx",
+            "HTTPx",
+            "Recon & Network",
+            "Probe HTTP/S e detecção de stack tecnológica e status.",
+        ),
+        (
+            "feroxbuster",
+            "Feroxbuster",
+            "Recon & Network",
+            "Fuzzing de rotas ocultas (/admin, /api, /swagger, backups).",
+        ),
+        (
+            "katana",
+            "Katana",
+            "Web & DAST",
+            "Crawler HTML e JS (-d 2 -jc) para mapear endpoints e rotas.",
+        ),
+        (
+            "nuclei",
+            "Nuclei",
+            "Web & DAST",
+            "Scanner DAST por templates (exposures, misconfigs, painéis e CVEs).",
+        ),
+        (
+            "testssl.sh",
+            "testssl.sh",
+            "Web & DAST",
+            "Auditoria de TLS/SSL, cifras fracas, protocolos obsoletos e certificados.",
+        ),
+        (
+            "semgrep",
+            "Semgrep",
+            "Code & SAST",
+            "Análise estática (SAST) multi-linguagem no código-fonte local.",
+        ),
+        (
+            "gitleaks",
+            "Gitleaks",
+            "Secrets & Frontend",
+            "Detecção de credenciais e chaves no repositório local e histórico Git.",
+        ),
+        (
+            "trufflehog",
+            "TruffleHog",
+            "Secrets & Frontend",
+            "Varredura de segredos verificados em repositórios Git e arquivos locais.",
+        ),
+        (
+            "trivy",
+            "Trivy",
+            "Supply Chain & Infra",
+            "Scan de CVEs em dependências e IaC via trivy fs no projeto local.",
+        ),
+        (
+            "checkov",
+            "Checkov",
+            "Supply Chain & Infra",
+            "Auditoria estática de IaC (Dockerfiles, Compose, Terraform e K8s).",
+        ),
+        (
+            "mitmdump",
+            "mitmproxy (mitmdump)",
+            "API & Auth",
+            "Proxy interceptador headless para captura de tráfego HTTP/S e exportação HAR.",
+        ),
+        (
+            "promptfoo",
+            "Promptfoo",
+            "AI / LLM Security",
+            "Avaliação e red-teaming de LLMs (Prompt Injection, RAG leaks e OWASP LLM).",
+        ),
     ];
 
     let results: Vec<ToolStatus> = std::thread::scope(|s| {

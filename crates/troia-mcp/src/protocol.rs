@@ -259,7 +259,10 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
             }))
         }
         "troia_export_report" => {
-            let fmt = args.get("format").and_then(|v| v.as_str()).unwrap_or("markdown");
+            let fmt = args
+                .get("format")
+                .and_then(|v| v.as_str())
+                .unwrap_or("markdown");
             match (
                 db.get_dashboard_stats(),
                 db.list_findings(None, None, None),
@@ -267,7 +270,8 @@ async fn call_tool(db_path: &PathBuf, name: &str, args: &Value) -> Value {
                 db.list_assets(),
             ) {
                 (Ok(stats), Ok(findings), Ok(routes), Ok(assets)) => {
-                    let stacks: Vec<String> = assets.into_iter().flat_map(|a| a.tech_stack).collect();
+                    let stacks: Vec<String> =
+                        assets.into_iter().flat_map(|a| a.tech_stack).collect();
                     let content = match fmt {
                         "html" => generate_html_report_full(&stats, &findings, &routes, &stacks),
                         "sarif" => generate_sarif_report(&findings),

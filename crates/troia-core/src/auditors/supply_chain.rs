@@ -11,10 +11,15 @@ fn extract_uses_action(line: &str) -> Option<&str> {
     if trimmed.starts_with('#') {
         return None;
     }
-    let without_dash = trimmed.strip_prefix("- ").map(str::trim_start).unwrap_or(trimmed);
+    let without_dash = trimmed
+        .strip_prefix("- ")
+        .map(str::trim_start)
+        .unwrap_or(trimmed);
     let rest = without_dash.strip_prefix("uses:")?;
     let before_comment = rest.split('#').next().unwrap_or(rest).trim();
-    let unquoted = before_comment.trim_matches(|c| c == '"' || c == '\'').trim();
+    let unquoted = before_comment
+        .trim_matches(|c| c == '"' || c == '\'')
+        .trim();
     if unquoted.is_empty() {
         None
     } else {
