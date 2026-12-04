@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useTroiaActivity } from "../components/apple/ActivityContext";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { useI18n } from "../lib/i18n";
 import type {
   Asset,
   DashboardStats,
@@ -56,6 +57,7 @@ export function DashboardView({
 }: DashboardViewProps) {
   const { scanningAssetIds, openLogs } = useTroiaActivity();
   const { notify } = useAppleToast();
+  const { t } = useI18n();
   const [cardModalOpen, setCardModalOpen] = useState(false);
   const isScanning = scanningAssetIds.size > 0;
 
@@ -287,10 +289,10 @@ export function DashboardView({
             </div>
 
             <h1 className="apple-display text-3xl font-bold tracking-tight text-neutral-900 dark:text-neutral-50">
-              Centro de Comando AppSec
+              {t("dashboard.title")}
             </h1>
             <p className="text-[13px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-              Monitoramento contínuo, reconhecimento de rotas e stack, verificação ativa autorizada e relatórios executivos em tempo real.
+              {t("dashboard.subtitle")}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
@@ -307,7 +309,7 @@ export function DashboardView({
                 className="apple-card apple-pressable px-3.5 py-2 rounded-xl text-[12px] font-medium flex items-center gap-1.5"
               >
                 <Award className="h-3.5 w-3.5 text-amber-500" />
-                Boletim do Dev (PNG)
+                {t("dashboard.boletim")}
               </button>
               <button
                 type="button"

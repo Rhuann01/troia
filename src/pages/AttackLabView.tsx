@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { useI18n } from "../lib/i18n";
 import { AppleSelect } from "../components/apple/AppleSelect";
 import { api } from "../lib/api";
 import type { Asset, PentestCheckResult } from "../types";
@@ -86,6 +87,7 @@ const VECTORS = [
 
 export function AttackLabView({ assets }: AttackLabViewProps) {
   const { notify } = useAppleToast();
+  const { t } = useI18n();
   const [selectedAssetId, setSelectedAssetId] = useState<string>(
     assets[0]?.id ?? ""
   );
@@ -140,10 +142,10 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-            Pentest Lab
+            {t("pentest.title")}
           </h1>
           <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Verificação ativa autorizada e não-destrutiva para observar como seus sites reagem
+            {t("pentest.subtitle")}
           </p>
         </div>
 
@@ -152,7 +154,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold cursor-help"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
-          Escopo travado na Whitelist do Asset
+          {t("pentest.scope")}
         </span>
       </div>
 
@@ -160,7 +162,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
       <div className="apple-card rounded-2xl p-4 flex flex-wrap items-end gap-3">
         <div className="flex-1 min-w-[240px]">
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-1.5">
-            Alvo Autorizado
+            {t("pentest.targetLabel")}
           </label>
           <AppleSelect
             value={activeAssetId}

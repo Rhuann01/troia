@@ -13,6 +13,7 @@ import {
   Sun,
   Wrench,
 } from "lucide-react";
+import { useI18n } from "../../lib/i18n";
 
 export type NavTab =
   | "dashboard"
@@ -40,24 +41,26 @@ export function Sidebar({
   dark,
   onToggleDark,
 }: SidebarProps) {
+  const { t } = useI18n();
+
   const functions: { id: NavTab; label: string; icon: React.ReactNode }[] = [
-    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: "findings", label: "Findings", icon: <Bug className="h-4 w-4" /> },
-    { id: "assets", label: "Assets", icon: <FolderGit2 className="h-4 w-4" /> },
-    { id: "pentest", label: "Pentest Lab", icon: <Crosshair className="h-4 w-4" /> },
-    { id: "reports", label: "Relatórios", icon: <FileText className="h-4 w-4" /> },
-    { id: "tasks", label: "Tasks", icon: <Play className="h-4 w-4" /> },
+    { id: "dashboard", label: t("nav.dashboard"), icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: "findings", label: t("nav.findings"), icon: <Bug className="h-4 w-4" /> },
+    { id: "assets", label: t("nav.assets"), icon: <FolderGit2 className="h-4 w-4" /> },
+    { id: "pentest", label: t("nav.pentest"), icon: <Crosshair className="h-4 w-4" /> },
+    { id: "reports", label: t("nav.reports"), icon: <FileText className="h-4 w-4" /> },
+    { id: "tasks", label: t("nav.tasks"), icon: <Play className="h-4 w-4" /> },
   ];
 
   const system: { id: NavTab; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { id: "tools", label: "Tools", icon: <Wrench className="h-4 w-4" /> },
+    { id: "tools", label: t("nav.tools"), icon: <Wrench className="h-4 w-4" /> },
     {
       id: "notifications",
-      label: "Notifications",
+      label: t("nav.notifications"),
       icon: <Bell className="h-4 w-4" />,
       badge: unreadCount,
     },
-    { id: "settings", label: "Settings & MCP", icon: <Settings className="h-4 w-4" /> },
+    { id: "settings", label: t("nav.settings"), icon: <Settings className="h-4 w-4" /> },
   ];
 
   const renderBtn = (item: {
@@ -110,14 +113,14 @@ export function Sidebar({
 
         <div className="mb-5">
           <p className="apple-caption px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-            Functions
+            {t("nav.functions")}
           </p>
           <div className="space-y-0.5">{functions.map(renderBtn)}</div>
         </div>
 
         <div>
           <p className="apple-caption px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-            System
+            {t("nav.system")}
           </p>
           <div className="space-y-0.5">{system.map(renderBtn)}</div>
         </div>
@@ -131,7 +134,7 @@ export function Sidebar({
           type="button"
           onClick={onToggleDark}
           className="apple-pressable rounded-xl p-2 text-neutral-600 dark:text-neutral-300 hover:bg-black/6 dark:hover:bg-white/10"
-          title="Alternar tema"
+          title={t("sidebar.toggleTheme")}
         >
           {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>

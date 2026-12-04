@@ -1,6 +1,7 @@
 import { CheckCircle2, CircleDashed, Cpu, Download, Loader2 } from "lucide-react";
 import type { ToolStatus } from "../types";
 import { useTroiaActivity } from "../components/apple/ActivityContext";
+import { useI18n } from "../lib/i18n";
 
 export function ToolsView({
   tools,
@@ -10,15 +11,16 @@ export function ToolsView({
   onRefresh: () => void;
 }) {
   const { installingToolIds, startInstallTool } = useTroiaActivity();
+  const { t: tr } = useI18n();
 
   return (
     <div className="space-y-5">
       <div>
         <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-          Tools & Scanners
+          {tr("tools.title")}
         </h1>
         <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-          Auditores nativos embutidos no Troia + scanners Linux plugáveis detectados no sistema
+          {tr("tools.subtitle")}
         </p>
       </div>
 
@@ -35,17 +37,17 @@ export function ToolsView({
                   {t.native_builtin ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
                       <Cpu className="h-3 w-3" />
-                      Nativo
+                      {tr("tools.badge.native")}
                     </span>
                   ) : t.installed ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                       <CheckCircle2 className="h-3 w-3" />
-                      Instalado
+                      {tr("tools.badge.installed")}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-neutral-500/12 text-neutral-500">
                       <CircleDashed className="h-3 w-3" />
-                      Não instalado
+                      {tr("tools.badge.notInstalled")}
                     </span>
                   )}
                 </div>
@@ -73,12 +75,12 @@ export function ToolsView({
                     {isInstalling ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Instalando...
+                        {tr("tools.installing")}
                       </>
                     ) : (
                       <>
                         <Download className="h-3.5 w-3.5" />
-                        Instalar no Linux
+                        {tr("tools.installLinux")}
                       </>
                     )}
                   </button>

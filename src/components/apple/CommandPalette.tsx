@@ -16,6 +16,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { NavTab } from "../layout/Sidebar";
+import { useI18n } from "../../lib/i18n";
 
 interface CommandItem {
   id: string;
@@ -47,6 +48,7 @@ export function CommandPalette({
   onOpenLogs,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
+  const { t } = useI18n();
 
   useEffect(() => {
     if (open) setQuery("");
@@ -54,31 +56,31 @@ export function CommandPalette({
 
   const commands = useMemo<CommandItem[]>(
     () => [
-      { id: "dash", label: "Ir para Dashboard", hint: "Centro de Comando", icon: <LayoutDashboard className="h-4 w-4 text-blue-500" />, run: () => onNavigate("dashboard") },
-      { id: "findings", label: "Ir para Findings", hint: "Vulnerabilidades", icon: <Bug className="h-4 w-4 text-rose-500" />, run: () => onNavigate("findings") },
-      { id: "assets", label: "Ir para Assets", hint: "Apps e Sites", icon: <FolderGit2 className="h-4 w-4 text-indigo-500" />, run: () => onNavigate("assets") },
-      { id: "pentest", label: "Abrir Pentest Lab", hint: "Verificação Ativa", icon: <Crosshair className="h-4 w-4 text-amber-500" />, run: () => onNavigate("pentest") },
-      { id: "reports", label: "Abrir Relatórios", hint: "HTML, MD e SARIF", icon: <FileText className="h-4 w-4 text-emerald-500" />, run: () => onNavigate("reports") },
-      { id: "tasks", label: "Ir para Tasks & Rotas", hint: "Scans e Endpoints", icon: <Play className="h-4 w-4 text-blue-500" />, run: () => onNavigate("tasks") },
-      { id: "tools", label: "Abrir Tools", hint: "Scanners Linux", icon: <Wrench className="h-4 w-4 text-neutral-500" />, run: () => onNavigate("tools") },
-      { id: "settings", label: "Abrir Settings & MCP", hint: "Webhook e MCP", icon: <Settings className="h-4 w-4 text-neutral-500" />, run: () => onNavigate("settings") },
-      { id: "logs", label: "Abrir Logs ao Vivo", hint: "Telemetria", icon: <Terminal className="h-4 w-4 text-emerald-500" />, run: onOpenLogs },
+      { id: "dash", label: t("palette.dash.label"), hint: t("palette.dash.hint"), icon: <LayoutDashboard className="h-4 w-4 text-blue-500" />, run: () => onNavigate("dashboard") },
+      { id: "findings", label: t("palette.findings.label"), hint: t("palette.findings.hint"), icon: <Bug className="h-4 w-4 text-rose-500" />, run: () => onNavigate("findings") },
+      { id: "assets", label: t("palette.assets.label"), hint: t("palette.assets.hint"), icon: <FolderGit2 className="h-4 w-4 text-indigo-500" />, run: () => onNavigate("assets") },
+      { id: "pentest", label: t("palette.pentest.label"), hint: t("palette.pentest.hint"), icon: <Crosshair className="h-4 w-4 text-amber-500" />, run: () => onNavigate("pentest") },
+      { id: "reports", label: t("palette.reports.label"), hint: t("palette.reports.hint"), icon: <FileText className="h-4 w-4 text-emerald-500" />, run: () => onNavigate("reports") },
+      { id: "tasks", label: t("palette.tasks.label"), hint: t("palette.tasks.hint"), icon: <Play className="h-4 w-4 text-blue-500" />, run: () => onNavigate("tasks") },
+      { id: "tools", label: t("palette.tools.label"), hint: t("palette.tools.hint"), icon: <Wrench className="h-4 w-4 text-neutral-500" />, run: () => onNavigate("tools") },
+      { id: "settings", label: t("palette.settings.label"), hint: t("palette.settings.hint"), icon: <Settings className="h-4 w-4 text-neutral-500" />, run: () => onNavigate("settings") },
+      { id: "logs", label: t("palette.logs.label"), hint: t("palette.logs.hint"), icon: <Terminal className="h-4 w-4 text-emerald-500" />, run: onOpenLogs },
       {
         id: "theme",
-        label: dark ? "Ativar Modo Claro" : "Ativar Modo Escuro",
-        hint: "Aparência",
+        label: dark ? t("palette.theme.light") : t("palette.theme.dark"),
+        hint: t("palette.theme.hint"),
         icon: dark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-indigo-500" />,
         run: onToggleDark,
       },
       {
         id: "media",
-        label: mediaMode ? "Desativar Modo Privacidade" : "Ativar Modo Privacidade (Ocultar Domínios)",
-        hint: "Privacidade para Prints/Reels",
+        label: mediaMode ? t("palette.media.off") : t("palette.media.on"),
+        hint: t("palette.media.hint"),
         icon: <EyeOff className="h-4 w-4 text-purple-500" />,
         run: onToggleMediaMode,
       },
     ],
-    [dark, mediaMode, onNavigate, onOpenLogs, onToggleDark, onToggleMediaMode]
+    [dark, mediaMode, onNavigate, onOpenLogs, onToggleDark, onToggleMediaMode, t]
   );
 
   const filtered = useMemo(() => {
@@ -121,7 +123,7 @@ export function CommandPalette({
                     onClose();
                   }
                 }}
-                placeholder="Ir para aba, alternar tema ou Modo Privacidade..."
+                placeholder={t("palette.placeholder")}
                 className="w-full bg-transparent text-[13.5px] outline-none text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400"
               />
               <kbd className="px-1.5 py-0.5 rounded-md bg-black/6 dark:bg-white/10 text-[10px] font-mono text-neutral-500">

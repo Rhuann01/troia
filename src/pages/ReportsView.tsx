@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppleToast } from "../components/apple/AppleToast";
+import { useI18n } from "../lib/i18n";
 import { AppleSelect } from "../components/apple/AppleSelect";
 import { AppleContextMenu } from "../components/apple/AppleContextMenu";
 import { api } from "../lib/api";
@@ -31,6 +32,7 @@ export function ReportsView({
   onClearInitialPreview,
 }: ReportsViewProps) {
   const { notify } = useAppleToast();
+  const { t } = useI18n();
   const [reports, setReports] = useState<SavedReport[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [assetFilter, setAssetFilter] = useState<string>("all");
@@ -171,10 +173,10 @@ export function ReportsView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-            Relatórios
+            {t("reports.title")}
           </h1>
           <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-            Visualize os 3 modelos (HTML, Markdown, SARIF) no app ou baixe escolhendo a pasta
+            {t("reports.subtitle")}
           </p>
         </div>
 
