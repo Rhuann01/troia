@@ -123,7 +123,7 @@ where
     if include_external {
         check_cancelled(cancel_flag)?;
         on_progress(58, "Executando Recon & Scanners Linux (Katana, Feroxbuster, Subfinder, Checkov, Nuclei, Nmap)...");
-        let ext = scanners::run_external_scanners(asset, target_url, profile).await;
+        let ext = scanners::run_external_scanners(asset, target_url, profile, cancel_flag).await;
         all_findings.extend(ext.findings);
         chained_urls.extend(ext.discovered_urls);
     }

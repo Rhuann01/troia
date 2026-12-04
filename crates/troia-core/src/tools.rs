@@ -78,16 +78,37 @@ fn extract_clean_version(raw: &str) -> Option<String> {
 fn check_binary(cmd: &str) -> (bool, Option<String>) {
     match resolve_binary_path(cmd) {
         Some(bin_path) => {
-            let out = Command::new(&bin_path).arg("--version").output();
-            match out {
-                Ok(v) => {
-                    let stdout = String::from_utf8_lossy(&v.stdout);
-                    let stderr = String::from_utf8_lossy(&v.stderr);
-                    let combined = format!("{}\n{}", stdout, stderr);
-                    let ver = extract_clean_version(&combined);
-                    (true, ver)
+            let Ok(mut child) = Command::new(&bin_path)
+                .arg("--version")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+            else {
+                return (false, None);
+            };
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        let Ok(v) = child.wait_with_output() else {
+                            return (false, None);
+                        };
+                        let stdout = String::from_utf8_lossy(&v.stdout);
+                        let stderr = String::from_utf8_lossy(&v.stderr);
+                        let combined = format!("{}\n{}", stdout, stderr);
+                        let ver = extract_clean_version(&combined);
+                        return (true, ver);
+                    }
+                    Ok(None) => {
+                        if std::time::Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return (true, None);
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(40));
+                    }
+                    Err(_) => return (false, None),
                 }
-                Err(_) => (false, None),
             }
         }
         None => (false, None),
@@ -101,27 +122,36 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
         .unwrap_or_else(|| PathBuf::from("."))
         .join("troia")
         .join("npm");
+    let npm_dir_str = npm_dir.display().to_string();
+    let testssl_dir_str = dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("troia")
+        .join("testssl")
+        .display()
+        .to_string();
 
-    let script = match tool_id {
-        "gitleaks" => format!(
-            "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/gitleaks/gitleaks/releases/latest | awk -F/ '{{print $NF}}') && \
-             VER=${{TAG#v}} && \
-             curl -sSfL \"https://github.com/gitleaks/gitleaks/releases/download/${{TAG}}/gitleaks_${{VER}}_linux_x64.tar.gz\" | tar -xz -C '{}' gitleaks && chmod +x '{}/gitleaks'",
-            bin_dir_str, bin_dir_str
+    let (script, extra_args): (String, Vec<String>) = match tool_id {
+        "gitleaks" => (
+            r#"TAG=$(curl -sSfL -o /dev/null -w '%{url_effective}' https://github.com/gitleaks/gitleaks/releases/latest | awk -F/ '{print $NF}') && VER=${TAG#v} && curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/${TAG}/gitleaks_${VER}_linux_x64.tar.gz" | tar -xz -C "$1" gitleaks && chmod +x "$1/gitleaks""#.to_string(),
+            vec![bin_dir_str.clone()],
         ),
-        "trivy" => format!(
-            "curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b '{}'",
-            bin_dir_str
+        "trivy" => (
+            r#"curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b "$1""#.to_string(),
+            vec![bin_dir_str.clone()],
         ),
-        "semgrep" => "if command -v uv >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/uv\" ]; then UV=$(command -v uv || echo \"$HOME/.local/bin/uv\"); \"$UV\" tool install semgrep; elif command -v pipx >/dev/null 2>&1; then pipx install semgrep; else python3 -m pip install --user --upgrade semgrep; fi".to_string(),
-        "checkov" => "if command -v uv >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/uv\" ]; then UV=$(command -v uv || echo \"$HOME/.local/bin/uv\"); \"$UV\" tool install --python 3.12 checkov; elif command -v pipx >/dev/null 2>&1; then pipx install checkov; else python3 -m pip install --user --upgrade checkov; fi".to_string(),
+        "semgrep" => (
+            r#"if command -v uv >/dev/null 2>&1 || [ -x "$HOME/.local/bin/uv" ]; then UV=$(command -v uv || echo "$HOME/.local/bin/uv"); "$UV" tool install semgrep; elif command -v pipx >/dev/null 2>&1; then pipx install semgrep; else python3 -m pip install --user --upgrade semgrep; fi"#.to_string(),
+            vec![],
+        ),
+        "checkov" => (
+            r#"if command -v uv >/dev/null 2>&1 || [ -x "$HOME/.local/bin/uv" ]; then UV=$(command -v uv || echo "$HOME/.local/bin/uv"); "$UV" tool install --python 3.12 checkov; elif command -v pipx >/dev/null 2>&1; then pipx install checkov; else python3 -m pip install --user --upgrade checkov; fi"#.to_string(),
+            vec![],
+        ),
         "promptfoo" => {
             std::fs::create_dir_all(&npm_dir).ok();
-            format!(
-                "npm install --prefix '{}' promptfoo --no-audit --no-fund && ln -sf '{}/node_modules/.bin/promptfoo' '{}/promptfoo'",
-                npm_dir.display(),
-                npm_dir.display(),
-                bin_dir_str
+            (
+                r#"npm install --prefix "$1" promptfoo --no-audit --no-fund && ln -sf "$1/node_modules/.bin/promptfoo" "$2/promptfoo""#.to_string(),
+                vec![npm_dir_str, bin_dir_str.clone()],
             )
         }
         "nuclei" | "subfinder" | "naabu" | "httpx" | "katana" | "dnsx" => {
@@ -133,46 +163,37 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
                 "dnsx" => "projectdiscovery/dnsx",
                 _ => "projectdiscovery/katana",
             };
-            format!(
-                "URL=$(curl -sSf https://api.github.com/repos/{}/releases/latest | grep browser_download_url | grep linux_amd64.zip | head -n 1 | cut -d '\"' -f 4) && \
-                 TMP=$(mktemp -d) && curl -sSfL \"$URL\" -o \"$TMP/tool.zip\" && unzip -o \"$TMP/tool.zip\" '{}' -d '{}' && chmod +x '{}/{}' && rm -rf \"$TMP\"",
-                repo, tool_id, bin_dir_str, bin_dir_str, tool_id
+            (
+                r#"URL=$(curl -sSf "https://api.github.com/repos/$1/releases/latest" | grep browser_download_url | grep linux_amd64.zip | head -n 1 | cut -d '"' -f 4) && TMP=$(mktemp -d) && curl -sSfL "$URL" -o "$TMP/tool.zip" && unzip -o "$TMP/tool.zip" "$2" -d "$3" && chmod +x "$3/$2" && rm -rf "$TMP""#.to_string(),
+                vec![repo.to_string(), tool_id.to_string(), bin_dir_str.clone()],
             )
         }
-        "trufflehog" => format!(
-            "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/trufflesecurity/trufflehog/releases/latest | awk -F/ '{{print $NF}}') && \
-             VER=${{TAG#v}} && \
-             curl -sSfL \"https://github.com/trufflesecurity/trufflehog/releases/download/${{TAG}}/trufflehog_${{VER}}_linux_amd64.tar.gz\" | tar -xz -C '{}' trufflehog && chmod +x '{}/trufflehog'",
-            bin_dir_str, bin_dir_str
+        "trufflehog" => (
+            r#"TAG=$(curl -sSfL -o /dev/null -w '%{url_effective}' https://github.com/trufflesecurity/trufflehog/releases/latest | awk -F/ '{print $NF}') && VER=${TAG#v} && curl -sSfL "https://github.com/trufflesecurity/trufflehog/releases/download/${TAG}/trufflehog_${VER}_linux_amd64.tar.gz" | tar -xz -C "$1" trufflehog && chmod +x "$1/trufflehog""#.to_string(),
+            vec![bin_dir_str.clone()],
         ),
-        "testssl.sh" | "testssl" => {
-            let install_dir = dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("troia")
-                .join("testssl");
-            let install_dir_str = install_dir.display().to_string();
-            format!(
-                "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/testssl/testssl.sh/releases/latest | awk -F/ '{{print $NF}}') && \
-                 rm -rf '{}' && mkdir -p '{}' && \
-                 curl -sSfL \"https://github.com/testssl/testssl.sh/archive/refs/tags/${{TAG}}.tar.gz\" | tar -xz --strip-components=1 -C '{}' && \
-                 chmod +x '{}/testssl.sh' && ln -sf '{}/testssl.sh' '{}/testssl.sh'",
-                install_dir_str, install_dir_str, install_dir_str, install_dir_str, install_dir_str, bin_dir_str
-            )
-        }
-        "mitmdump" => "if command -v uv >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/uv\" ]; then UV=$(command -v uv || echo \"$HOME/.local/bin/uv\"); \"$UV\" tool install mitmproxy; elif command -v pipx >/dev/null 2>&1; then pipx install mitmproxy; else python3 -m pip install --user --upgrade mitmproxy; fi".to_string(),
-        "feroxbuster" => format!(
-            "curl -sSfL https://raw.githubusercontent.com/epi052/feroxbuster/main/install-nix.sh | bash -s '{}'",
-            bin_dir_str
+        "testssl.sh" | "testssl" => (
+            r#"TAG=$(curl -sSfL -o /dev/null -w '%{url_effective}' https://github.com/testssl/testssl.sh/releases/latest | awk -F/ '{print $NF}') && rm -rf "$1" && mkdir -p "$1" && curl -sSfL "https://github.com/testssl/testssl.sh/archive/refs/tags/${TAG}.tar.gz" | tar -xz --strip-components=1 -C "$1" && chmod +x "$1/testssl.sh" && ln -sf "$1/testssl.sh" "$2/testssl.sh""#.to_string(),
+            vec![testssl_dir_str, bin_dir_str.clone()],
+        ),
+        "mitmdump" => (
+            r#"if command -v uv >/dev/null 2>&1 || [ -x "$HOME/.local/bin/uv" ]; then UV=$(command -v uv || echo "$HOME/.local/bin/uv"); "$UV" tool install mitmproxy; elif command -v pipx >/dev/null 2>&1; then pipx install mitmproxy; else python3 -m pip install --user --upgrade mitmproxy; fi"#.to_string(),
+            vec![],
+        ),
+        "feroxbuster" => (
+            r#"curl -sSfL https://raw.githubusercontent.com/epi052/feroxbuster/main/install-nix.sh | bash -s "$1""#.to_string(),
+            vec![bin_dir_str.clone()],
         ),
         "nmap" => return Err("Instale o Nmap pelo gerenciador do sistema: sudo dnf install -y nmap".into()),
         _ => return Err(format!("Ferramenta desconhecida: {}", tool_id)),
     };
 
-    let out = Command::new("bash")
-        .arg("-c")
-        .arg(&script)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("bash");
+    cmd.arg("-c").arg(&script).arg("--");
+    for arg in &extra_args {
+        cmd.arg(arg);
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
 
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
@@ -183,7 +204,12 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
         ));
     }
 
-    if resolve_binary_path(tool_id).is_none() {
+    let check_cmd = if tool_id == "testssl" {
+        "testssl.sh"
+    } else {
+        tool_id
+    };
+    if resolve_binary_path(check_cmd).is_none() {
         return Err(format!(
             "{} terminou sem gerar o binário executável esperado.",
             tool_id
@@ -233,9 +259,9 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
         ),
         (
             "naabu",
-            "Naabu",
+            "Naabu [Manual CLI]",
             "Recon & Network",
-            "Descoberta rápida de portas TCP abertas para reconhecimento.",
+            "Descoberta rápida de portas TCP abertas (uso manual via CLI; não executado automaticamente).",
         ),
         (
             "subfinder",
@@ -245,15 +271,15 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
         ),
         (
             "dnsx",
-            "DNSx",
+            "DNSx [Manual CLI]",
             "Recon & Network",
-            "Resolução e enumeração rápida de registros DNS (A, AAAA, CNAME, MX, TXT).",
+            "Resolução e enumeração rápida de registros DNS (uso manual via CLI; não executado automaticamente).",
         ),
         (
             "httpx",
-            "HTTPx",
+            "HTTPx [Manual CLI]",
             "Recon & Network",
-            "Probe HTTP/S e detecção de stack tecnológica e status.",
+            "Probe HTTP/S e detecção de stack (uso manual via CLI; não executado automaticamente).",
         ),
         (
             "feroxbuster",
@@ -275,9 +301,9 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
         ),
         (
             "testssl.sh",
-            "testssl.sh",
+            "testssl.sh [Manual CLI]",
             "Web & DAST",
-            "Auditoria de TLS/SSL, cifras fracas, protocolos obsoletos e certificados.",
+            "Auditoria de TLS/SSL, cifras fracas e certificados (uso manual via CLI; não executado automaticamente).",
         ),
         (
             "semgrep",
@@ -293,9 +319,9 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
         ),
         (
             "trufflehog",
-            "TruffleHog",
+            "TruffleHog [Manual CLI]",
             "Secrets & Frontend",
-            "Varredura de segredos verificados em repositórios Git e arquivos locais.",
+            "Varredura de segredos verificados em Git/arquivos (uso manual via CLI; não executado automaticamente).",
         ),
         (
             "trivy",
@@ -311,15 +337,15 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
         ),
         (
             "mitmdump",
-            "mitmproxy (mitmdump)",
+            "mitmproxy [Manual CLI]",
             "API & Auth",
-            "Proxy interceptador headless para captura de tráfego HTTP/S e exportação HAR.",
+            "Proxy interceptador headless para captura de tráfego HTTP/S e exportação HAR (uso manual via CLI).",
         ),
         (
             "promptfoo",
-            "Promptfoo",
+            "Promptfoo [Manual CLI]",
             "AI / LLM Security",
-            "Avaliação e red-teaming de LLMs (Prompt Injection, RAG leaks e OWASP LLM).",
+            "Avaliação e red-teaming de LLMs (uso manual via CLI; não executado automaticamente).",
         ),
     ];
 
@@ -341,7 +367,7 @@ pub fn list_tool_statuses() -> Vec<ToolStatus> {
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     tools.extend(results);
 
