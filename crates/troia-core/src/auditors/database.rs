@@ -439,3 +439,36 @@ pub async fn audit_databases_from_context(
 
     findings
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_supabase_creds_parses_url_and_jwt() {
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprIiwicm9sZSI6ImFub24ifQ.signature_part_123456";
+        let bundle = format!(
+            r#"window.__ENV = {{ SUPABASE_URL: "https://abcdefghijk.supabase.co", KEY: "{}" }};"#,
+            jwt
+        );
+        let parsed = extract_supabase_creds(&bundle);
+        assert_eq!(
+            parsed,
+            Some((
+                "https://abcdefghijk.supabase.co".to_string(),
+                jwt.to_string()
+            ))
+        );
+        assert_eq!(extract_supabase_creds("no credentials here"), None);
+    }
+
+    #[test]
+    fn test_extract_firebase_rtdb_url_parses_valid_endpoint() {
+        let bundle = r#"const db = "https://my-app-default-rtdb.firebaseio.com/users.json";"#;
+        assert_eq!(
+            extract_firebase_rtdb_url(bundle),
+            Some("https://my-app-default-rtdb.firebaseio.com".to_string())
+        );
+        assert_eq!(extract_firebase_rtdb_url("https://example.com"), None);
+    }
+}
