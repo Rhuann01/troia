@@ -149,9 +149,9 @@ pub fn install_tool_linux(tool_id: &str) -> Result<String, String> {
                 .join("testssl");
             let install_dir_str = install_dir.display().to_string();
             format!(
-                "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/drwetter/testssl.sh/releases/latest | awk -F/ '{{print $NF}}') && \
+                "TAG=$(curl -sSfL -o /dev/null -w '%{{url_effective}}' https://github.com/testssl/testssl.sh/releases/latest | awk -F/ '{{print $NF}}') && \
                  rm -rf '{}' && mkdir -p '{}' && \
-                 curl -sSfL \"https://github.com/drwetter/testssl.sh/archive/refs/tags/${{TAG}}.tar.gz\" | tar -xz --strip-components=1 -C '{}' && \
+                 curl -sSfL \"https://github.com/testssl/testssl.sh/archive/refs/tags/${{TAG}}.tar.gz\" | tar -xz --strip-components=1 -C '{}' && \
                  chmod +x '{}/testssl.sh' && ln -sf '{}/testssl.sh' '{}/testssl.sh'",
                 install_dir_str, install_dir_str, install_dir_str, install_dir_str, install_dir_str, bin_dir_str
             )

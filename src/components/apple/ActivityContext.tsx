@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, motion } from "motion/react";
-import { Loader2, Terminal, Trash2 } from "lucide-react";
+import { Check, Copy, Loader2, Terminal, Trash2 } from "lucide-react";
 import { AppleDrawer } from "./AppleDrawer";
 import { useAppleToast } from "./AppleToast";
 import { api } from "../../lib/api";
@@ -48,6 +48,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
   const [statusLabel, setStatusLabel] = useState<string>("");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [copiedLogs, setCopiedLogs] = useState(false);
 
   const appendLog = useCallback((message: string) => {
     const time = new Date().toLocaleTimeString("pt-BR", {
@@ -285,14 +286,53 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
               {logs.length} evento(s) registrado(s)
             </span>
             {logs.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setLogs([])}
-                className="apple-pressable text-[12px] text-neutral-500 hover:text-rose-500 flex items-center gap-1"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Limpar
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const text = logs
+                      .map((l) => `[${l.time}] ${l.message}`)
+                      .join("\n");
+                    try {
+                      await navigator.clipboard.writeText(text);
+                      setCopiedLogs(true);
+                      notify({
+                        kind: "success",
+                        title: "Logs copiados",
+                        description: `${logs.length} evento(s) copiados para a área de transferência.`,
+                      });
+                      window.setTimeout(() => setCopiedLogs(false), 1800);
+                    } catch {
+                      notify({
+                        kind: "error",
+                        title: "Falha ao copiar",
+                        description: "Não foi possível acessar a área de transferência.",
+                      });
+                    }
+                  }}
+                  className="apple-pressable text-[12px] text-neutral-500 hover:text-blue-500 flex items-center gap-1"
+                >
+                  {copiedLogs ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <span className="text-emerald-600 dark:text-emerald-400">Copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copiar tudo
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLogs([])}
+                  className="apple-pressable text-[12px] text-neutral-500 hover:text-rose-500 flex items-center gap-1"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Limpar
+                </button>
+              </div>
             )}
           </div>
 
