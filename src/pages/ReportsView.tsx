@@ -53,10 +53,16 @@ export function ReportsView({
     try {
       const list = await api.listReports();
       setReports(list);
-    } catch {
-      // ignore outside Tauri
+      const validIds = new Set(list.map((r) => r.id));
+      setSelectedIds((prev) => new Set(Array.from(prev).filter((id) => validIds.has(id))));
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao carregar relatórios",
+        description: String(err),
+      });
     }
-  }, []);
+  }, [notify]);
 
   useEffect(() => {
     loadReports();
@@ -65,10 +71,18 @@ export function ReportsView({
   useEffect(() => {
     if (initialPreviewReport) {
       setPreview(initialPreviewReport);
-      loadReports();
       onClearInitialPreview?.();
     }
-  }, [initialPreviewReport, loadReports, onClearInitialPreview]);
+  }, [initialPreviewReport, onClearInitialPreview]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreview(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [preview]);
 
   const handleGenerate = async () => {
     setGenerating(true);
@@ -152,12 +166,20 @@ export function ReportsView({
   };
 
   const copyContent = async (text: string) => {
-    await navigator.clipboard.writeText(text);
-    notify({
-      kind: "success",
-      title: "Conteúdo copiado",
-      description: "Relatório copiado para a área de transferência.",
-    });
+    try {
+      await navigator.clipboard.writeText(text);
+      notify({
+        kind: "success",
+        title: "Conteúdo copiado",
+        description: "Relatório copiado para a área de transferência.",
+      });
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Falha ao copiar",
+        description: String(err),
+      });
+    }
   };
 
   const formatBadge = (fmt: string) => {
@@ -354,6 +376,9 @@ export function ReportsView({
             />
 
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-label={preview.title}
               initial={{ opacity: 0, scale: 0.96, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 8 }}
@@ -408,7 +433,8 @@ export function ReportsView({
                   <iframe
                     title={preview.title}
                     srcDoc={preview.content}
-                    sandbox="allow-same-origin"
+                    sandbox=""
+                    referrerPolicy="no-referrer"
                     className="w-full h-full rounded-2xl bg-white border border-black/10"
                   />
                 ) : (

@@ -52,25 +52,42 @@ export function SettingsView() {
   const toggleWebhook = async () => {
     const next = !webhookEnabled;
     setWebhookEnabled(next);
-    await api.setWebhookEnabled(next);
-    notify({
-      kind: "info",
-      title: next ? t("settings.webhook.toggledOn") : t("settings.webhook.toggledOff"),
-      description: next
-        ? t("settings.webhook.toggledOnDesc")
-        : t("settings.webhook.toggledOffDesc"),
-    });
+    try {
+      await api.setWebhookEnabled(next);
+      notify({
+        kind: "info",
+        title: next ? t("settings.webhook.toggledOn") : t("settings.webhook.toggledOff"),
+        description: next
+          ? t("settings.webhook.toggledOnDesc")
+          : t("settings.webhook.toggledOffDesc"),
+      });
+    } catch (err) {
+      setWebhookEnabled(!next);
+      notify({
+        kind: "error",
+        title: t("settings.webhook.failedTitle"),
+        description: String(err),
+      });
+    }
   };
 
   const saveWebhook = async () => {
-    await api.saveWebhookUrl(webhookUrl);
-    notify({
-      kind: "success",
-      title: t("settings.webhook.savedTitle"),
-      description: webhookUrl.trim()
-        ? t("settings.webhook.savedOnDesc")
-        : t("settings.webhook.savedOffDesc"),
-    });
+    try {
+      await api.saveWebhookUrl(webhookUrl);
+      notify({
+        kind: "success",
+        title: t("settings.webhook.savedTitle"),
+        description: webhookUrl.trim()
+          ? t("settings.webhook.savedOnDesc")
+          : t("settings.webhook.savedOffDesc"),
+      });
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: t("settings.webhook.failedTitle"),
+        description: String(err),
+      });
+    }
   };
 
   const sendTestWebhook = async () => {
@@ -92,22 +109,34 @@ export function SettingsView() {
     }
   };
 
-  const mcpSnippet = `{
-  "mcpServers": {
-    "troia": {
-      "command": "${info.binary_path}",
-      "args": []
-    }
-  }
-}`;
+  const mcpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        troia: {
+          command: info.binary_path,
+          args: [],
+        },
+      },
+    },
+    null,
+    2
+  );
 
   const copyMcp = async () => {
-    await navigator.clipboard.writeText(mcpSnippet);
-    notify({
-      kind: "success",
-      title: t("settings.mcp.copiedTitle"),
-      description: t("settings.mcp.copiedDesc"),
-    });
+    try {
+      await navigator.clipboard.writeText(mcpSnippet);
+      notify({
+        kind: "success",
+        title: t("settings.mcp.copiedTitle"),
+        description: t("settings.mcp.copiedDesc"),
+      });
+    } catch (err) {
+      notify({
+        kind: "error",
+        title: "Erro ao copiar",
+        description: String(err),
+      });
+    }
   };
 
   return (
@@ -249,10 +278,13 @@ export function SettingsView() {
         </p>
         <div className="flex flex-wrap gap-2">
           <input
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
             value={webhookUrl}
             onChange={(e) => setWebhookUrl(e.target.value)}
             placeholder="https://discord.com/api/webhooks/..."
-            className="apple-card flex-1 min-w-64 px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
+            className="media-sensitive apple-card flex-1 min-w-64 px-3 py-2 rounded-xl font-mono text-[12px] outline-none focus:ring-2 focus:ring-blue-500/40"
           />
           <button
             type="button"

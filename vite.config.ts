@@ -12,6 +12,17 @@ export default defineConfig(async () => ({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom"],
+          "vendor-motion": ["motion"],
+          "vendor-icons": ["lucide-react"],
+        },
+      },
+    },
+  },
   clearScreen: false,
   server: {
     port: 1420,
