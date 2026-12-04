@@ -12,7 +12,6 @@ import {
   EyeOff,
   Layers,
   Radar,
-  Search,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -41,7 +40,6 @@ interface DashboardViewProps {
   tools: ToolStatus[];
   mediaMode: boolean;
   onToggleMediaMode: () => void;
-  onOpenPalette: () => void;
   onNavigate: (tab: "findings" | "assets" | "pentest" | "reports" | "tools") => void;
 }
 
@@ -54,7 +52,6 @@ export function DashboardView({
   tools,
   mediaMode,
   onToggleMediaMode,
-  onOpenPalette,
   onNavigate,
 }: DashboardViewProps) {
   const { scanningAssetIds, openLogs } = useTroiaActivity();
@@ -320,23 +317,14 @@ export function DashboardView({
                     ? "bg-purple-500 text-white"
                     : "apple-card"
                 }`}
-                title="Borra domínios e URLs na tela para gravar Reels/Stories sem vazar clientes"
+                title="Oculta domínios, URLs e caminhos locais na tela para apresentações e gravações"
               >
                 {mediaMode ? (
                   <EyeOff className="h-3.5 w-3.5" />
                 ) : (
                   <Eye className="h-3.5 w-3.5 text-purple-500" />
                 )}
-                {mediaMode ? "Modo Mídia: ON" : "Modo Mídia"}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenPalette}
-                className="apple-card apple-pressable px-3 py-2 rounded-xl text-[12px] font-medium flex items-center gap-1.5"
-                title="Abrir Command Palette (Ctrl+K)"
-              >
-                <Search className="h-3.5 w-3.5 text-neutral-400" />
-                <span className="font-mono text-[11px] text-neutral-500">Ctrl+K</span>
+                {mediaMode ? "Privacidade: ON" : "Modo Privacidade"}
               </button>
               <button
                 type="button"

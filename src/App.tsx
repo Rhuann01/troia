@@ -106,7 +106,7 @@ function TroiaShell() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && (e.code === "Space" || e.key.toLowerCase() === "k")) {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
@@ -150,7 +150,6 @@ function TroiaShell() {
                 tools={tools}
                 mediaMode={mediaMode}
                 onToggleMediaMode={() => setMediaMode((m) => !m)}
-                onOpenPalette={() => setPaletteOpen(true)}
                 onNavigate={(nextTab) => setTab(nextTab)}
               />
             )}

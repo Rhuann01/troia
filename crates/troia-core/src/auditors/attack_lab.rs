@@ -597,8 +597,227 @@ pub async fn run_pentest_vector(
                 });
             }
         }
+        "defacement_risk" => {
+            let target = if let Some(cp) = custom_path.map(str::trim).filter(|s| !s.is_empty()) {
+                let url = if cp.starts_with("http") {
+                    cp.to_string()
+                } else {
+                    format!("{}/{}", base, cp.trim_start_matches('/'))
+                };
+                if !is_url_in_whitelist(&url, asset) {
+                    return Err(format!("URL '{}' está fora da whitelist do asset.", url));
+                }
+                url
+            } else {
+                base.clone()
+            };
+
+            let start = Instant::now();
+            if let Ok(resp) = client.get(&target).send().await {
+                let latency_ms = start.elapsed().as_millis() as u64;
+                let status = resp.status().as_u16() as i64;
+                let hdrs = collect_headers(&resp);
+                let csp = resp
+                    .headers()
+                    .get("content-security-policy")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let xcto = resp
+                    .headers()
+                    .get("x-content-type-options")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                let html = resp.text().await.unwrap_or_default();
+
+                let mut allow_methods = String::new();
+                if let Ok(opt_resp) = client.request(Method::OPTIONS, &target).send().await {
+                    allow_methods = opt_resp
+                        .headers()
+                        .get("allow")
+                        .or_else(|| opt_resp.headers().get("access-control-allow-methods"))
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                }
+
+                let signals = analyze_defacement_surface(
+                    &target,
+                    &csp,
+                    &xcto,
+                    &allow_methods,
+                    &html,
+                );
+                let vuln = !signals.is_empty();
+                let has_high_signal = signals.iter().any(|s| {
+                    s.contains("Métodos de escrita")
+                        || s.contains("CSP ausente")
+                        || s.contains("unsafe-inline")
+                });
+
+                results.push(PentestCheckResult {
+                    vector: "defacement_risk".into(),
+                    title: if vuln {
+                        format!("Superfície de Defacement Detectada ({} sinais)", signals.len())
+                    } else {
+                        "Baixo risco na superfície de Defacement".into()
+                    },
+                    target_url: target,
+                    status_code: status,
+                    latency_ms,
+                    vulnerable: vuln,
+                    severity: if has_high_signal {
+                        "medium".into()
+                    } else if vuln {
+                        "low".into()
+                    } else {
+                        "info".into()
+                    },
+                    reaction_summary: if vuln {
+                        signals.join(" | ")
+                    } else {
+                        "CSP ativa, nosniff presente, sem métodos de escrita/WebDAV expostos nem scripts externos sem SRI.".into()
+                    },
+                    impact_explanation: "Sem CSP restritiva, SRI em scripts externos ou bloqueio de métodos de escrita, falhas de XSS, comprometimento de CDN ou upload aberto permitem alterar textos, avisos e imagens exibidos no site (Defacement).".into(),
+                    recommendation: "Configure Content-Security-Policy restritiva (sem 'unsafe-inline' ou '*'), adicione X-Content-Type-Options: nosniff, use integrity (SRI) em scripts externos e bloqueie PUT/DELETE/WebDAV públicos.".into(),
+                    headers_preview: hdrs,
+                    latencies_ms: vec![latency_ms],
+                });
+            }
+        }
         _ => return Err(format!("Vetor desconhecido: {}", vector)),
     }
 
     Ok(results)
+}
+
+/// Analyzes HTTP headers and HTML passively to detect preconditions that enable defacement
+/// (missing/permissive CSP, missing nosniff, exposed write/WebDAV methods, external scripts without SRI,
+/// mixed content, or public file upload / contenteditable elements).
+pub fn analyze_defacement_surface(
+    target_url: &str,
+    csp: &str,
+    xcto: &str,
+    allow_methods: &str,
+    html: &str,
+) -> Vec<String> {
+    let mut signals = Vec::new();
+    let csp_lower = csp.to_lowercase();
+    let xcto_lower = xcto.to_lowercase();
+    let allow_upper = allow_methods.to_uppercase();
+    let html_lower = html.to_lowercase();
+
+    if csp_lower.is_empty() {
+        signals.push("CSP ausente (sem bloqueio de scripts/imagens externos)".to_string());
+    } else {
+        if csp_lower.contains("'unsafe-inline'") || csp_lower.contains("script-src *") {
+            signals.push("CSP permissiva para scripts ('unsafe-inline' ou '*')".to_string());
+        }
+        if csp_lower.contains("img-src *") {
+            signals.push("CSP permite imagens de qualquer origem (img-src *)".to_string());
+        }
+    }
+
+    if !xcto_lower.contains("nosniff") {
+        signals.push("Header X-Content-Type-Options: nosniff ausente".to_string());
+    }
+
+    let write_methods: Vec<&str> = ["PUT", "DELETE", "PROPPATCH", "MKCOL"]
+        .into_iter()
+        .filter(|m| allow_upper.contains(m))
+        .collect();
+    if !write_methods.is_empty() {
+        signals.push(format!(
+            "Métodos de escrita/WebDAV anunciados em OPTIONS: {}",
+            write_methods.join(", ")
+        ));
+    }
+
+    // Count external <script src="http..."> tags missing Subresource Integrity (integrity=)
+    let mut scripts_no_sri = 0usize;
+    let mut mixed_content = false;
+    let is_https = target_url.starts_with("https://");
+    for chunk in html_lower.split("<script").skip(1) {
+        let Some(tag_end) = chunk.find('>') else {
+            continue;
+        };
+        let attrs = &chunk[..tag_end];
+        if (attrs.contains("src=\"http://")
+            || attrs.contains("src='http://")
+            || attrs.contains("src=\"https://")
+            || attrs.contains("src='https://"))
+            && !attrs.contains("integrity=")
+        {
+            scripts_no_sri += 1;
+        }
+        if is_https && (attrs.contains("src=\"http://") || attrs.contains("src='http://")) {
+            mixed_content = true;
+        }
+    }
+    if scripts_no_sri > 0 {
+        signals.push(format!(
+            "{} script(s) externo(s) sem Subresource Integrity (SRI)",
+            scripts_no_sri
+        ));
+    }
+    if mixed_content {
+        signals.push("Conteúdo misto: script carregado via HTTP inseguro em página HTTPS".to_string());
+    }
+
+    if html_lower.contains("type=\"file\"") || html_lower.contains("type='file'") {
+        signals.push("Formulário público com upload de arquivo (<input type=\"file\">) detectado".to_string());
+    }
+    if html_lower.contains("contenteditable=\"true\"") || html_lower.contains("contenteditable='true'") {
+        signals.push("Elemento editável (contenteditable=\"true\") exposto no HTML".to_string());
+    }
+
+    signals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::analyze_defacement_surface;
+
+    #[test]
+    fn detects_defacement_preconditions_without_modifying_target() {
+        let html = r#"
+            <html>
+              <head>
+                <script src="http://cdn.example.com/app.js"></script>
+              </head>
+              <body>
+                <div contenteditable="true">Edit</div>
+                <input type="file" name="avatar" />
+              </body>
+            </html>
+        "#;
+        let signals = analyze_defacement_surface(
+            "https://app.example.com",
+            "",
+            "",
+            "GET, POST, PUT, DELETE",
+            html,
+        );
+        assert!(signals.iter().any(|s| s.contains("CSP ausente")));
+        assert!(signals.iter().any(|s| s.contains("nosniff")));
+        assert!(signals.iter().any(|s| s.contains("PUT, DELETE")));
+        assert!(signals.iter().any(|s| s.contains("SRI")));
+        assert!(signals.iter().any(|s| s.contains("Conteúdo misto")));
+        assert!(signals.iter().any(|s| s.contains("upload de arquivo")));
+        assert!(signals.iter().any(|s| s.contains("contenteditable")));
+    }
+
+    #[test]
+    fn clean_hardened_target_reports_no_defacement_signals() {
+        let html = r#"<html><head><script src="https://cdn.example.com/app.js" integrity="sha384-abc"></script></head></html>"#;
+        let signals = analyze_defacement_surface(
+            "https://app.example.com",
+            "default-src 'self'; script-src 'self'; img-src 'self'; frame-ancestors 'none'",
+            "nosniff",
+            "GET, HEAD, OPTIONS",
+            html,
+        );
+        assert!(signals.is_empty());
+    }
 }

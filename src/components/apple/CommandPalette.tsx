@@ -72,7 +72,7 @@ export function CommandPalette({
       },
       {
         id: "media",
-        label: mediaMode ? "Desativar Modo Mídia" : "Ativar Modo Mídia (Censurar Domínios)",
+        label: mediaMode ? "Desativar Modo Privacidade" : "Ativar Modo Privacidade (Ocultar Domínios)",
         hint: "Privacidade para Prints/Reels",
         icon: <EyeOff className="h-4 w-4 text-purple-500" />,
         run: onToggleMediaMode,
@@ -121,7 +121,7 @@ export function CommandPalette({
                     onClose();
                   }
                 }}
-                placeholder="Ir para aba, alternar tema ou Modo Mídia..."
+                placeholder="Ir para aba, alternar tema ou Modo Privacidade..."
                 className="w-full bg-transparent text-[13.5px] outline-none text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400"
               />
               <kbd className="px-1.5 py-0.5 rounded-md bg-black/6 dark:bg-white/10 text-[10px] font-mono text-neutral-500">

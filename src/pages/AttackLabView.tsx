@@ -10,8 +10,8 @@ import {
   Ghost,
   GlobeLock,
   HardDrive,
-  Lightbulb,
   Loader2,
+  Paintbrush,
   Play,
   ShieldAlert,
   ShieldCheck,
@@ -75,24 +75,12 @@ const VECTORS = [
     desc: "Envia 8 reqs HEAD leves, plota latência e verifica 429, Rate-Limit, CSP e HSTS.",
     icon: <Zap className="h-4 w-4 text-blue-500" />,
   },
-];
-
-const IDEAS = [
   {
-    title: "IDOR / BOLA entre Usuários (HAR Replay)",
-    desc: "Exporte um .har no DevTools logado como Usuário A, configure o Usuário B no Asset e use Importar .HAR para checar se o Usuário B lê dados do A.",
-  },
-  {
-    title: "Auditoria de TLS/SSL & Cifras",
-    desc: "Instale o testssl.sh na aba Tools para validar certificados, TLS 1.0/1.1 obsoletos e cifras fracas no servidor.",
-  },
-  {
-    title: "Red-Teaming de IA / Prompt Injection",
-    desc: "Se o app possui chat ou agente LLM, use o Promptfoo integrado para testar vazamento de system prompt e RAG.",
-  },
-  {
-    title: "Interceptação com mitmproxy",
-    desc: "Capture fluxos completos de checkout, upload e reset de senha via mitmdump e importe no Troia para retestar autorização.",
+    id: "defacement_risk",
+    label: "Detecção de Risco de Defacement",
+    desc: "Verifica CSP, nosniff, métodos PUT/WebDAV, scripts externos sem SRI e upload público sem alterar o alvo.",
+    icon: <Paintbrush className="h-4 w-4 text-fuchsia-500" />,
+    hidden: true,
   },
 ];
 
@@ -202,7 +190,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
 
       {/* Vector Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        {VECTORS.map((v) => {
+        {VECTORS.filter((v) => !("hidden" in v && v.hidden)).map((v) => {
           const busy = runningVector === v.id;
           return (
             <div
@@ -358,31 +346,6 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
           </div>
         </div>
       )}
-
-      {/* Recommended Pentest Ideas */}
-      <div className="apple-card rounded-2xl p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <Lightbulb className="h-4 w-4 text-amber-500" />
-          <h3 className="apple-title text-sm font-semibold">
-            Ideias &amp; Próximos Testes Profissionais
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {IDEAS.map((idea) => (
-            <div
-              key={idea.title}
-              className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] space-y-1"
-            >
-              <div className="text-[12px] font-semibold text-neutral-900 dark:text-neutral-100">
-                {idea.title}
-              </div>
-              <div className="text-[12px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                {idea.desc}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
