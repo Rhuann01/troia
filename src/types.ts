@@ -143,3 +143,29 @@ export interface RouteRecord {
   response_shape: string;
   created_at: string;
 }
+
+export interface SavedReport {
+  id: string;
+  asset_id: string | null;
+  asset_name: string;
+  title: string;
+  format: "html" | "md" | "sarif" | string;
+  content: string;
+  findings_count: number;
+  routes_count: number;
+  created_at: string;
+}
+
+export interface PentestCheckResult {
+  vector: string;
+  title: string;
+  target_url: string;
+  status_code: number;
+  latency_ms: number;
+  vulnerable: boolean;
+  severity: string;
+  reaction_summary: string;
+  impact_explanation: string;
+  recommendation: string;
+  headers_preview: string[];
+}

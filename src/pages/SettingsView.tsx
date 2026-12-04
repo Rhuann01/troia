@@ -24,11 +24,26 @@ export function SettingsView() {
     db_path: "~/.local/share/troia/troia.db",
   });
   const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookEnabled, setWebhookEnabled] = useState(true);
 
   useEffect(() => {
     api.getMcpInfo().then(setInfo).catch(() => {});
     api.getWebhookUrl().then(setWebhookUrl).catch(() => {});
+    api.getWebhookEnabled().then(setWebhookEnabled).catch(() => {});
   }, []);
+
+  const toggleWebhook = async () => {
+    const next = !webhookEnabled;
+    setWebhookEnabled(next);
+    await api.setWebhookEnabled(next);
+    notify({
+      kind: "info",
+      title: next ? "Webhook ativado" : "Webhook desativado",
+      description: next
+        ? "Alertas automáticos serão enviados após cada scan."
+        : "Alertas pausados (sua URL continua salva).",
+    });
+  };
 
   const saveWebhook = async () => {
     await api.saveWebhookUrl(webhookUrl);
@@ -147,9 +162,34 @@ export function SettingsView() {
       </div>
 
       <div className="apple-card rounded-2xl p-5 space-y-3">
-        <div className="flex items-center gap-2">
-          <Webhook className="h-4 w-4 text-blue-500" />
-          <h3 className="apple-title text-base font-semibold">Webhooks (Discord / Slack)</h3>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Webhook className="h-4 w-4 text-blue-500" />
+            <h3 className="apple-title text-base font-semibold">Webhooks (Discord / Slack)</h3>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={webhookEnabled}
+            onClick={toggleWebhook}
+            className="apple-pressable flex items-center gap-2 text-[12px] font-medium"
+            title={webhookEnabled ? "Desativar alertas automáticos" : "Ativar alertas automáticos"}
+          >
+            <span className={webhookEnabled ? "text-emerald-600 dark:text-emerald-400" : "text-neutral-400"}>
+              {webhookEnabled ? "Ativado" : "Desativado"}
+            </span>
+            <span
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                webhookEnabled ? "bg-blue-500" : "bg-black/15 dark:bg-white/15"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  webhookEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </span>
+          </button>
         </div>
         <p className="text-[12px] text-neutral-500 dark:text-neutral-400">
           Receba alertas no celular quando um scan terminar ou detectar uma falha crítica

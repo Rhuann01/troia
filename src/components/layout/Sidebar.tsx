@@ -2,6 +2,8 @@ import React from "react";
 import {
   Bell,
   Bug,
+  Crosshair,
+  FileText,
   FolderGit2,
   LayoutDashboard,
   Moon,
@@ -16,6 +18,8 @@ export type NavTab =
   | "dashboard"
   | "findings"
   | "assets"
+  | "pentest"
+  | "reports"
   | "tasks"
   | "tools"
   | "notifications"
@@ -40,6 +44,8 @@ export function Sidebar({
     { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="h-4 w-4" /> },
     { id: "findings", label: "Findings", icon: <Bug className="h-4 w-4" /> },
     { id: "assets", label: "Assets", icon: <FolderGit2 className="h-4 w-4" /> },
+    { id: "pentest", label: "Pentest Lab", icon: <Crosshair className="h-4 w-4" /> },
+    { id: "reports", label: "Relatórios", icon: <FileText className="h-4 w-4" /> },
     { id: "tasks", label: "Tasks", icon: <Play className="h-4 w-4" /> },
   ];
 

@@ -160,3 +160,31 @@ pub struct RouteRecord {
     pub response_shape: String,
     pub created_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedReport {
+    pub id: String,
+    pub asset_id: Option<String>,
+    pub asset_name: String,
+    pub title: String,
+    pub format: String,
+    pub content: String,
+    pub findings_count: i64,
+    pub routes_count: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PentestCheckResult {
+    pub vector: String,
+    pub title: String,
+    pub target_url: String,
+    pub status_code: i64,
+    pub latency_ms: u64,
+    pub vulnerable: bool,
+    pub severity: String,
+    pub reaction_summary: String,
+    pub impact_explanation: String,
+    pub recommendation: String,
+    pub headers_preview: Vec<String>,
+}

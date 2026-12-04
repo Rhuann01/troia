@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import {
   ChevronDown,
   Eraser,
+  FileText,
   Folder,
   Globe,
   KeyRound,
@@ -14,7 +15,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type { Asset } from "../types";
+import type { Asset, SavedReport } from "../types";
 import { AppleModal } from "../components/apple/AppleModal";
 import { AppleDropdown } from "../components/apple/AppleDropdown";
 import { useAppleToast } from "../components/apple/AppleToast";
@@ -25,9 +26,15 @@ interface AssetsViewProps {
   assets: Asset[];
   onRefresh: () => void;
   onScanComplete?: () => void;
+  onReportGenerated?: (report: SavedReport) => void;
 }
 
-export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProps) {
+export function AssetsView({
+  assets,
+  onRefresh,
+  onScanComplete,
+  onReportGenerated,
+}: AssetsViewProps) {
   const { notify } = useAppleToast();
   const { scanningAssetIds, startScan } = useTroiaActivity();
   const [modalOpen, setModalOpen] = useState(false);
@@ -395,6 +402,48 @@ export function AssetsView({ assets, onRefresh, onScanComplete }: AssetsViewProp
                         label: "Importar .HAR (Replay DevTools)",
                         icon: <Upload className="h-3.5 w-3.5" />,
                         onSelect: () => handleImportHar(a),
+                      },
+                      {
+                        id: "export-html",
+                        label: "Exportar Relatório HTML",
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                        onSelect: async () => {
+                          const rep = await api.generateAndSaveReport("html", a.id);
+                          notify({
+                            kind: "success",
+                            title: "Relatório HTML gerado",
+                            description: `${rep.title} salvo em Relatórios.`,
+                          });
+                          onReportGenerated?.(rep);
+                        },
+                      },
+                      {
+                        id: "export-md",
+                        label: "Exportar Relatório Markdown",
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                        onSelect: async () => {
+                          const rep = await api.generateAndSaveReport("md", a.id);
+                          notify({
+                            kind: "success",
+                            title: "Relatório Markdown gerado",
+                            description: `${rep.title} salvo em Relatórios.`,
+                          });
+                          onReportGenerated?.(rep);
+                        },
+                      },
+                      {
+                        id: "export-sarif",
+                        label: "Exportar Relatório SARIF",
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                        onSelect: async () => {
+                          const rep = await api.generateAndSaveReport("sarif", a.id);
+                          notify({
+                            kind: "success",
+                            title: "Relatório SARIF gerado",
+                            description: `${rep.title} salvo em Relatórios.`,
+                          });
+                          onReportGenerated?.(rep);
+                        },
                       },
                     ]}
                   />

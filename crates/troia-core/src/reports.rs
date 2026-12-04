@@ -14,6 +14,57 @@ pub fn generate_markdown_report_with_routes(
     generate_markdown_report_full(stats, findings, routes, &[])
 }
 
+pub fn explain_finding_impact(f: &Finding) -> (&'static str, &'static str) {
+    let t = f.title.to_lowercase();
+    let c = f.category.to_lowercase();
+    if t.contains("supabase") || t.contains("rls") || t.contains("firebase") || c.contains("database") {
+        (
+            "Qualquer usuário externo com a chave pública do frontend pode consultar, listar ou até alterar registros diretamente na API do banco sem passar pelas regras da aplicação.",
+            "Valide no Pentest Lab -> 'Banco, RLS & GraphQL' ou clique em Retest após habilitar Row Level Security (RLS) / Security Rules.",
+        )
+    } else if t.contains("idor") || t.contains("bola") {
+        (
+            "Um usuário autenticado consegue acessar, ler ou modificar dados pertencentes a outros usuários apenas trocando o ID na requisição.",
+            "Valide no Pentest Lab -> 'Auth Bypass & Rotas' ou importe um .HAR com User B configurado para confirmar HTTP 403/404.",
+        )
+    } else if t.contains("unauthenticated") || t.contains("server action") || t.contains("graphql") {
+        (
+            "Qualquer visitante sem login pode chamar esta rota diretamente e obter dados internos ou executar ações sem autorização.",
+            "Valide no Pentest Lab -> 'Auth Bypass & Rotas' para confirmar que a rota passa a exigir sessão (HTTP 401/403).",
+        )
+    } else if t.contains("jwt") {
+        (
+            "Tokens JWT sem expiração, com algoritmo fraco ou com dados sensíveis no payload podem ser lidos pelo cliente ou reutilizados indefinidamente em caso de vazamento.",
+            "Inspecione o token no Pentest Lab -> 'JWT & Sessão' após ajustar as claims e assinatura no backend.",
+        )
+    } else if t.contains("secret") || t.contains("key") || t.contains("env") || t.contains("sourcemap") || c.contains("secret") {
+        (
+            "Credenciais, chaves privadas ou código-fonte completo podem ser extraídos do navegador/repositório e usados para acessar serviços de terceiros ou APIs internas.",
+            "Revogue/rotacione as chaves imediatamente, remova o arquivo/sourcemap público e clique em Retest para confirmar.",
+        )
+    } else if t.contains("cors") {
+        (
+            "Sites maliciosos de terceiros podem fazer requisições autenticadas em nome da vítima e ler as respostas da sua API.",
+            "Valide no Pentest Lab -> 'Storage, Métodos & CORS' para confirmar que origens não autorizadas não recebem Access-Control-Allow-Origin.",
+        )
+    } else if t.contains("x-frame-options") || t.contains("csp") || t.contains("hsts") || c.contains("header") {
+        (
+            "Sem headers de proteção, navegadores ficam mais expostos a Clickjacking (iframe oculto), XSS refletido ou downgrade de HTTPS.",
+            "Valide no Pentest Lab -> 'Headers & Rate Limit' para confirmar presença de CSP, HSTS e X-Frame-Options.",
+        )
+    } else if t.contains("port") || t.contains("nmap") || t.contains("naabu") {
+        (
+            "Portas e serviços expostos aumentam a superfície de ataque de rede. Em domínios com Cloudflare/CDN, portas 80/443/8080/8443 podem refletir o proxy.",
+            "Confirme no firewall do servidor de origem se apenas as portas necessárias estão abertas ao proxy/CDN.",
+        )
+    } else {
+        (
+            "Esta exposição pode ser usada como ponto de apoio para mapear a aplicação, elevar privilégios ou encadear outros ataques.",
+            "Aplique a correção recomendada acima e utilize o botão Retest ou o Pentest Lab para confirmar que a defesa responde corretamente.",
+        )
+    }
+}
+
 fn group_stack_items(stacks: &[String]) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>) {
     let mut seen = std::collections::HashSet::new();
     let mut os = Vec::new();
@@ -171,6 +222,11 @@ pub fn generate_markdown_report_full(
             out.push_str(&format!("- **Arquivo:** `{}`\n", loc));
         }
         out.push_str(&format!("\n{}\n", f.description));
+        let (impact_txt, verify_txt) = explain_finding_impact(f);
+        out.push_str(&format!(
+            "\n**O que essa exposição permite:** {}\n\n**Como validar a correção:** {}\n",
+            impact_txt, verify_txt
+        ));
         if let Some(rem) = &f.remediation {
             out.push_str(&format!("\n**Como corrigir:**\n```text\n{}\n```\n", rem));
         }
@@ -303,6 +359,7 @@ pub fn generate_html_report_full(
             .as_deref()
             .map(|l| format!("<div class='loc'>Arquivo: {}</div>", escape_html(l)))
             .unwrap_or_default();
+        let (impact_txt, verify_txt) = explain_finding_impact(f);
         rows.push_str(&format!(
             "<div class='card'>\
                <div class='row-head'>\
@@ -313,6 +370,10 @@ pub fn generate_html_report_full(
                <p class='target'>{}</p>\
                {}\
                <p>{}</p>\
+               <div class='impact-box'>\
+                 <div><strong>O que essa exposição permite:</strong> {}</div>\
+                 <div style='margin-top:4px'><strong>Como validar:</strong> {}</div>\
+               </div>\
                {}\
              </div>",
             color,
@@ -324,6 +385,8 @@ pub fn generate_html_report_full(
             escape_html(&f.target),
             loc_html,
             escape_html(&f.description),
+            escape_html(impact_txt),
+            escape_html(verify_txt),
             rem_html
         ));
     }
@@ -367,6 +430,7 @@ pub fn generate_html_report_full(
            .meta{{margin-left:auto;font-size:12px;color:#6e6e73}}\
            .target{{font-family:ui-monospace,monospace;font-size:12px;color:#2563eb;margin:8px 0 4px;word-break:break-all}}\
            .loc{{font-family:ui-monospace,monospace;font-size:11px;color:#6e6e73;margin-bottom:6px}}\
+           .impact-box{{background:#f8fafc;border:1px solid rgba(0,0,0,.07);border-radius:12px;padding:10px 12px;font-size:12px;color:#334155;margin-top:8px}}\
            pre{{background:#0f172a;color:#a7f3d0;padding:12px 14px;border-radius:12px;white-space:pre-wrap;word-break:break-word;font-size:12px;margin:10px 0 0}}\
            @media print{{body{{background:#fff;padding:0}} .card{{break-inside:avoid}}}}\
          </style></head><body><div class='wrap'>\

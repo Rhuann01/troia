@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Check, Play, ShieldCheck, Terminal } from "lucide-react";
+import { Bell, Check, Play, Terminal } from "lucide-react";
 import { Sidebar, type NavTab } from "./components/layout/Sidebar";
 import { Titlebar } from "./components/layout/Titlebar";
 import { AppleToastProvider } from "./components/apple/AppleToast";
@@ -9,6 +9,9 @@ import { FindingsView } from "./pages/FindingsView";
 import { AssetsView } from "./pages/AssetsView";
 import { ToolsView } from "./pages/ToolsView";
 import { SettingsView } from "./pages/SettingsView";
+import { DashboardView } from "./pages/DashboardView";
+import { ReportsView } from "./pages/ReportsView";
+import { AttackLabView } from "./pages/AttackLabView";
 import { api } from "./lib/api";
 import type {
   Asset,
@@ -16,6 +19,7 @@ import type {
   Finding,
   NotificationItem,
   RouteRecord,
+  SavedReport,
   ScanRecord,
   ToolStatus,
 } from "./types";
@@ -33,8 +37,15 @@ const INITIAL_STATS: DashboardStats = {
 
 function TroiaShell() {
   const { openLogs } = useTroiaActivity();
-  const [tab, setTab] = useState<NavTab>("findings");
-  const [dark, setDark] = useState<boolean>(false);
+  const [tab, setTab] = useState<NavTab>("dashboard");
+  const [dark, setDark] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("troia:theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
+  const [previewReport, setPreviewReport] = useState<SavedReport | null>(null);
   const [stats, setStats] = useState<DashboardStats>(INITIAL_STATS);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
@@ -45,6 +56,11 @@ function TroiaShell() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      localStorage.setItem("troia:theme", dark ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
   }, [dark]);
 
   const refreshAll = useCallback(async () => {
@@ -107,52 +123,15 @@ function TroiaShell() {
             transition={{ type: "spring", bounce: 0, duration: 0.25 }}
           >
             {tab === "dashboard" && (
-              <div className="space-y-5">
-                <div>
-                  <h1 className="apple-display text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-                    Dashboard
-                  </h1>
-                  <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-                    Postura geral de segurança dos seus apps e sites
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div className="apple-card rounded-2xl p-5">
-                    <div className="text-[12px] text-neutral-500">Assets Monitorados</div>
-                    <div className="apple-display text-3xl font-bold mt-2">{stats.assets_count}</div>
-                  </div>
-                  <div className="apple-card rounded-2xl p-5">
-                    <div className="text-[12px] text-neutral-500">Críticos + Altos</div>
-                    <div className="apple-display text-3xl font-bold mt-2 text-rose-500">
-                      {stats.critical + stats.high}
-                    </div>
-                  </div>
-                  <div className="apple-card rounded-2xl p-5">
-                    <div className="text-[12px] text-neutral-500">Scanners Prontos</div>
-                    <div className="apple-display text-3xl font-bold mt-2 text-emerald-500">
-                      {tools.filter((t) => t.installed).length} / {tools.length}
-                    </div>
-                  </div>
-                </div>
-                <div className="apple-card rounded-2xl p-6 flex items-center gap-4">
-                  <div className="h-11 w-11 rounded-2xl bg-blue-500/12 text-blue-500 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="h-6 w-6" />
-                  </div>
-                  <div className="flex-1">
-                    <h3 className="apple-title font-semibold text-base">Troia AppSec Studio ativo</h3>
-                    <p className="text-[13px] text-neutral-500 dark:text-neutral-400">
-                      Auditores nativos (Banco/RLS, Bundles JS, IDOR, Cost-Bomb), scanners Linux, servidor MCP e alertas via Discord/Linux prontos para uso.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setTab("assets")}
-                    className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium"
-                  >
-                    Ver Assets
-                  </button>
-                </div>
-              </div>
+              <DashboardView
+                stats={stats}
+                assets={assets}
+                findings={findings}
+                scans={scans}
+                routes={routes}
+                tools={tools}
+                onNavigate={(nextTab) => setTab(nextTab)}
+              />
             )}
 
             {tab === "findings" && (
@@ -169,6 +148,20 @@ function TroiaShell() {
                 assets={assets}
                 onRefresh={refreshAll}
                 onScanComplete={() => setTab("findings")}
+                onReportGenerated={(rep) => {
+                  setPreviewReport(rep);
+                  setTab("reports");
+                }}
+              />
+            )}
+
+            {tab === "pentest" && <AttackLabView assets={assets} />}
+
+            {tab === "reports" && (
+              <ReportsView
+                assets={assets}
+                initialPreviewReport={previewReport}
+                onClearInitialPreview={() => setPreviewReport(null)}
               />
             )}
 

@@ -7,7 +7,9 @@ import type {
   Finding,
   McpInfo,
   NotificationItem,
+  PentestCheckResult,
   RouteRecord,
+  SavedReport,
   ScanRecord,
   ScanRunSummary,
   ToolStatus,
@@ -90,6 +92,11 @@ export const api = {
     return invoke("update_finding_status", { id, status });
   },
 
+  async deleteFindings(ids: string[]): Promise<number> {
+    if (!isTauri()) return 0;
+    return invoke<number>("delete_findings", { ids });
+  },
+
   async listEvidence(findingId: string): Promise<Evidence[]> {
     if (!isTauri()) return [];
     return invoke<Evidence[]>("list_evidence", { findingId });
@@ -150,9 +157,61 @@ export const api = {
     return invoke<boolean>("retest_finding", { findingId });
   },
 
-  async exportReportFile(format: "markdown" | "html" | "sarif"): Promise<string> {
+  async exportReportFile(
+    format: "markdown" | "html" | "sarif",
+    assetId?: string
+  ): Promise<string> {
     if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
-    return invoke<string>("export_report_file", { format });
+    return invoke<string>("export_report_file", { format, assetId: assetId ?? null });
+  },
+
+  async generateAndSaveReport(
+    format: "html" | "md" | "sarif",
+    assetId?: string
+  ): Promise<SavedReport> {
+    if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
+    return invoke<SavedReport>("generate_and_save_report", {
+      format,
+      assetId: assetId ?? null,
+    });
+  },
+
+  async listReports(): Promise<SavedReport[]> {
+    if (!isTauri()) return [];
+    return invoke<SavedReport[]>("list_reports");
+  },
+
+  async deleteReports(ids: string[]): Promise<number> {
+    if (!isTauri()) return 0;
+    return invoke<number>("delete_reports", { ids });
+  },
+
+  async downloadReportAs(reportId: string): Promise<string | null> {
+    if (!isTauri()) return null;
+    return invoke<string | null>("download_report_as", { reportId });
+  },
+
+  async runPentestCheck(
+    assetId: string,
+    vector: string,
+    customPath?: string
+  ): Promise<PentestCheckResult[]> {
+    if (!isTauri()) throw new Error("Executando fora do Tauri desktop");
+    return invoke<PentestCheckResult[]>("run_pentest_check", {
+      assetId,
+      vector,
+      customPath: customPath ?? null,
+    });
+  },
+
+  async getWebhookEnabled(): Promise<boolean> {
+    if (!isTauri()) return true;
+    return invoke<boolean>("get_webhook_enabled");
+  },
+
+  async setWebhookEnabled(enabled: boolean): Promise<void> {
+    if (!isTauri()) return;
+    return invoke("set_webhook_enabled", { enabled });
   },
 
   async getWebhookUrl(): Promise<string> {

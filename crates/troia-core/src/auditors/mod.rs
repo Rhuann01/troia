@@ -1,4 +1,5 @@
 pub mod api_auth;
+pub mod attack_lab;
 pub mod bundles;
 pub mod database;
 pub mod fingerprint;

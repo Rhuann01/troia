@@ -1,7 +1,7 @@
 use crate::auditors::DiscoveredFinding;
 use crate::models::{
     Asset, AssetAuthConfig, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem,
-    RouteRecord, ScanRecord,
+    RouteRecord, SavedReport, ScanRecord,
 };
 use chrono::Utc;
 use rusqlite::{params, Connection, Result};
@@ -53,6 +53,20 @@ impl Database {
         )?;
         conn.execute(
             "DELETE FROM discovered_routes WHERE asset_id NOT IN (SELECT id FROM assets)",
+            [],
+        )?;
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS saved_reports (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT,
+                asset_name TEXT NOT NULL,
+                title TEXT NOT NULL,
+                format TEXT NOT NULL,
+                content TEXT NOT NULL,
+                findings_count INTEGER NOT NULL DEFAULT 0,
+                routes_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )",
             [],
         )?;
         Ok(Self { conn })
@@ -625,5 +639,111 @@ impl Database {
             })
         })?;
         rows.collect()
+    }
+
+    pub fn delete_findings(&self, ids: &[String]) -> Result<usize> {
+        let mut deleted = 0;
+        for id in ids {
+            self.conn.execute(
+                "DELETE FROM notifications WHERE finding_id = ?1",
+                params![id],
+            )?;
+            deleted += self
+                .conn
+                .execute("DELETE FROM findings WHERE id = ?1", params![id])?;
+        }
+        Ok(deleted)
+    }
+
+    pub fn save_report(
+        &self,
+        asset_id: Option<&str>,
+        asset_name: &str,
+        title: &str,
+        format: &str,
+        content: &str,
+        findings_count: i64,
+        routes_count: i64,
+    ) -> Result<SavedReport> {
+        let id = Uuid::new_v4().to_string();
+        let created_at = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "INSERT INTO saved_reports (id, asset_id, asset_name, title, format, content, findings_count, routes_count, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                id,
+                asset_id,
+                asset_name,
+                title,
+                format,
+                content,
+                findings_count,
+                routes_count,
+                created_at
+            ],
+        )?;
+        Ok(SavedReport {
+            id,
+            asset_id: asset_id.map(|s| s.to_string()),
+            asset_name: asset_name.to_string(),
+            title: title.to_string(),
+            format: format.to_string(),
+            content: content.to_string(),
+            findings_count,
+            routes_count,
+            created_at,
+        })
+    }
+
+    pub fn list_reports(&self) -> Result<Vec<SavedReport>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, asset_id, asset_name, title, format, content, findings_count, routes_count, created_at
+             FROM saved_reports ORDER BY created_at DESC LIMIT 100",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SavedReport {
+                id: row.get(0)?,
+                asset_id: row.get(1)?,
+                asset_name: row.get(2)?,
+                title: row.get(3)?,
+                format: row.get(4)?,
+                content: row.get(5)?,
+                findings_count: row.get(6)?,
+                routes_count: row.get(7)?,
+                created_at: row.get(8)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn get_report(&self, id: &str) -> Result<SavedReport> {
+        self.conn.query_row(
+            "SELECT id, asset_id, asset_name, title, format, content, findings_count, routes_count, created_at
+             FROM saved_reports WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(SavedReport {
+                    id: row.get(0)?,
+                    asset_id: row.get(1)?,
+                    asset_name: row.get(2)?,
+                    title: row.get(3)?,
+                    format: row.get(4)?,
+                    content: row.get(5)?,
+                    findings_count: row.get(6)?,
+                    routes_count: row.get(7)?,
+                    created_at: row.get(8)?,
+                })
+            },
+        )
+    }
+
+    pub fn delete_reports(&self, ids: &[String]) -> Result<usize> {
+        let mut deleted = 0;
+        for id in ids {
+            deleted += self
+                .conn
+                .execute("DELETE FROM saved_reports WHERE id = ?1", params![id])?;
+        }
+        Ok(deleted)
     }
 }

@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_notification::NotificationExt;
 use troia_core::auditors::api_auth::replay_har_entries;
+use troia_core::auditors::attack_lab::run_pentest_vector;
 use troia_core::db::Database;
 use troia_core::models::{
-    Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem, RouteRecord,
-    ScanRecord, ScanRunSummary, ToolStatus,
+    Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem,
+    PentestCheckResult, RouteRecord, SavedReport, ScanRecord, ScanRunSummary, ToolStatus,
 };
 use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook};
 use troia_core::orchestrator::{
@@ -227,7 +228,17 @@ async fn run_scan(
             &tech_stack,
         )
         .map_err(|e| e.to_string())?;
-        let wh = db.get_setting("webhook_url").ok().flatten();
+        let wh_enabled = db
+            .get_setting("webhook_enabled")
+            .ok()
+            .flatten()
+            .map(|v| v != "false")
+            .unwrap_or(true);
+        let wh = if wh_enabled {
+            db.get_setting("webhook_url").ok().flatten()
+        } else {
+            None
+        };
         (sum, wh)
     };
 
@@ -346,31 +357,243 @@ async fn import_har(
         .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-fn export_report_file(state: State<AppState>, format: String) -> Result<String, String> {
-    let db = state.db.lock().map_err(|e| e.to_string())?;
-    let stats = db.get_dashboard_stats().map_err(|e| e.to_string())?;
-    let findings = db.list_findings(None, None, None).map_err(|e| e.to_string())?;
-    let routes = db.list_discovered_routes().unwrap_or_default();
-    let stacks: Vec<String> = db
-        .list_assets()
-        .unwrap_or_default()
-        .into_iter()
-        .flat_map(|a| a.tech_stack)
-        .collect();
+fn slugify_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "geral".to_string()
+    } else {
+        trimmed
+    }
+}
 
-    let (ext, content) = match format.as_str() {
-        "html" => ("html", generate_html_report_full(&stats, &findings, &routes, &stacks)),
-        "sarif" => ("sarif.json", generate_sarif_report(&findings)),
-        _ => ("md", generate_markdown_report_full(&stats, &findings, &routes, &stacks)),
+fn build_report_payload(
+    db: &Database,
+    asset_id: Option<&str>,
+    format: &str,
+) -> Result<(String, String, String, i64, i64), String> {
+    let all_assets = db.list_assets().map_err(|e| e.to_string())?;
+    let target_asset = asset_id.and_then(|id| all_assets.iter().find(|a| a.id == id).cloned());
+    let asset_name = target_asset
+        .as_ref()
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| "Geral".to_string());
+
+    let mut findings = db.list_findings(None, None, None).map_err(|e| e.to_string())?;
+    let mut routes = db.list_discovered_routes().unwrap_or_default();
+    if let Some(aid) = asset_id {
+        findings.retain(|f| f.asset_id == aid);
+        routes.retain(|r| r.asset_id == aid);
+    }
+
+    let stacks: Vec<String> = if let Some(ref a) = target_asset {
+        a.tech_stack.clone()
+    } else {
+        all_assets.into_iter().flat_map(|a| a.tech_stack).collect()
     };
+
+    let stats = DashboardStats {
+        total_findings: findings.len() as i64,
+        pending: findings.iter().filter(|f| f.status == "pending").count() as i64,
+        critical: findings.iter().filter(|f| f.severity == "critical").count() as i64,
+        high: findings.iter().filter(|f| f.severity == "high").count() as i64,
+        medium: findings.iter().filter(|f| f.severity == "medium").count() as i64,
+        low: findings.iter().filter(|f| f.severity == "low").count() as i64,
+        assets_count: if target_asset.is_some() { 1 } else { db.get_dashboard_stats().map(|s| s.assets_count).unwrap_or(0) },
+        unread_notifications: 0,
+    };
+
+    let (norm_fmt, ext, content) = match format {
+        "html" => ("html", "html", generate_html_report_full(&stats, &findings, &routes, &stacks)),
+        "sarif" => ("sarif", "sarif.json", generate_sarif_report(&findings)),
+        _ => ("md", "md", generate_markdown_report_full(&stats, &findings, &routes, &stacks)),
+    };
+
+    Ok((
+        asset_name,
+        norm_fmt.to_string(),
+        format!("{}::{}", ext, content),
+        findings.len() as i64,
+        routes.len() as i64,
+    ))
+}
+
+#[tauri::command]
+fn delete_findings(state: State<AppState>, ids: Vec<String>) -> Result<usize, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_findings(&ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn generate_and_save_report(
+    state: State<AppState>,
+    asset_id: Option<String>,
+    format: String,
+) -> Result<SavedReport, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let (asset_name, norm_fmt, ext_and_content, f_count, r_count) =
+        build_report_payload(&db, asset_id.as_deref(), &format)?;
+    let (_, content) = ext_and_content
+        .split_once("::")
+        .unwrap_or(("md", &ext_and_content));
+    let title = format!("Relatório {} ({})", asset_name, norm_fmt.to_uppercase());
+    db.save_report(
+        asset_id.as_deref(),
+        &asset_name,
+        &title,
+        &norm_fmt,
+        content,
+        f_count,
+        r_count,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_reports(state: State<AppState>) -> Result<Vec<SavedReport>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.list_reports().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_reports(state: State<AppState>, ids: Vec<String>) -> Result<usize, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.delete_reports(&ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn download_report_as(
+    state: State<'_, AppState>,
+    report_id: String,
+) -> Result<Option<String>, String> {
+    let report = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.get_report(&report_id).map_err(|e| e.to_string())?
+    };
+
+    let ext = match report.format.as_str() {
+        "html" => "html",
+        "sarif" => "sarif.json",
+        _ => "md",
+    };
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let slug = slugify_name(&report.asset_name);
+    let default_dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
+    let default_path = default_dir.join(format!("troia-report-{}-{}.{}", slug, ts, ext));
+    let default_str = default_path.display().to_string();
+
+    let chosen_path = tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        if let Ok(out) = std::process::Command::new("zenity")
+            .args([
+                "--file-selection",
+                "--save",
+                "--confirm-overwrite",
+                "--title=Salvar relatório Troia",
+                &format!("--filename={}", default_str),
+            ])
+            .output()
+        {
+            if out.status.success() {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() {
+                    return Ok(Some(p));
+                }
+            } else {
+                // User cancelled dialog (code 1) vs zenity missing
+                if out.status.code() == Some(1) {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some(default_str))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let Some(target_path) = chosen_path else {
+        return Ok(None);
+    };
+
+    std::fs::write(&target_path, report.content).map_err(|e| e.to_string())?;
+    Ok(Some(target_path))
+}
+
+#[tauri::command]
+async fn run_pentest_check(
+    state: State<'_, AppState>,
+    asset_id: String,
+    vector: String,
+    custom_path: Option<String>,
+) -> Result<Vec<PentestCheckResult>, String> {
+    let (asset, routes) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let a = db.get_asset(&asset_id).map_err(|e| e.to_string())?;
+        let r = db.list_discovered_routes().unwrap_or_default();
+        (a, r)
+    };
+    run_pentest_vector(&asset, &vector, &routes, custom_path.as_deref()).await
+}
+
+#[tauri::command]
+fn get_webhook_enabled(state: State<AppState>) -> Result<bool, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let val = db
+        .get_setting("webhook_enabled")
+        .map_err(|e| e.to_string())?;
+    Ok(val.as_deref() != Some("false"))
+}
+
+#[tauri::command]
+fn set_webhook_enabled(state: State<AppState>, enabled: bool) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.set_setting("webhook_enabled", if enabled { "true" } else { "false" })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_report_file(
+    state: State<AppState>,
+    format: String,
+    asset_id: Option<String>,
+) -> Result<String, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let (asset_name, norm_fmt, ext_and_content, f_count, r_count) =
+        build_report_payload(&db, asset_id.as_deref(), &format)?;
+    let (ext, content) = ext_and_content
+        .split_once("::")
+        .unwrap_or(("md", &ext_and_content));
+
+    let title = format!("Relatório {} ({})", asset_name, norm_fmt.to_uppercase());
+    let _ = db.save_report(
+        asset_id.as_deref(),
+        &asset_name,
+        &title,
+        &norm_fmt,
+        content,
+        f_count,
+        r_count,
+    );
 
     let dir = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let path = dir.join(format!("troia-report-{}.{}", ts, ext));
+    let slug = slugify_name(&asset_name);
+    let path = dir.join(format!("troia-report-{}-{}.{}", slug, ts, ext));
     std::fs::write(&path, content).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
 }
@@ -426,6 +649,7 @@ fn main() {
             clear_asset_results,
             list_findings,
             update_finding_status,
+            delete_findings,
             list_evidence,
             list_notifications,
             mark_notification_read,
@@ -438,8 +662,15 @@ fn main() {
             import_har,
             retest_finding,
             export_report_file,
+            generate_and_save_report,
+            list_reports,
+            delete_reports,
+            download_report_as,
+            run_pentest_check,
             get_webhook_url,
             save_webhook_url,
+            get_webhook_enabled,
+            set_webhook_enabled,
             test_webhook,
             install_tool,
         ])
