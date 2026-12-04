@@ -127,3 +127,15 @@ export interface McpInfo {
   binary_path: string;
   db_path: string;
 }
+
+export interface RouteRecord {
+  id: string;
+  scan_id: string;
+  asset_id: string;
+  url: string;
+  source: string;
+  status_code: number;
+  content_type: string;
+  response_shape: string;
+  created_at: string;
+}

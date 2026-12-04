@@ -5,8 +5,8 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_notification::NotificationExt;
 use troia_core::db::Database;
 use troia_core::models::{
-    Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem, ScanRecord,
-    ScanRunSummary, ToolStatus,
+    Asset, CreateAssetInput, DashboardStats, Evidence, Finding, NotificationItem, RouteRecord,
+    ScanRecord, ScanRunSummary, ToolStatus,
 };
 use troia_core::notify::{dispatch_scan_webhook, dispatch_webhook};
 use troia_core::orchestrator::{
@@ -142,6 +142,12 @@ fn get_mcp_info() -> McpInfo {
 fn list_scans(state: State<AppState>) -> Result<Vec<ScanRecord>, String> {
     let db = state.db.lock().map_err(|e| e.to_string())?;
     db.list_scans().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_routes(state: State<AppState>) -> Result<Vec<RouteRecord>, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.list_discovered_routes().map_err(|e| e.to_string())
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -370,6 +376,7 @@ fn main() {
             get_tools_status,
             get_mcp_info,
             list_scans,
+            list_routes,
             run_scan,
             retest_finding,
             export_report_file,

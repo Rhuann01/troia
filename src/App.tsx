@@ -15,6 +15,7 @@ import type {
   DashboardStats,
   Finding,
   NotificationItem,
+  RouteRecord,
   ScanRecord,
   ToolStatus,
 } from "./types";
@@ -40,6 +41,7 @@ function TroiaShell() {
   const [tools, setTools] = useState<ToolStatus[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [scans, setScans] = useState<ScanRecord[]>([]);
+  const [routes, setRoutes] = useState<RouteRecord[]>([]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -47,18 +49,20 @@ function TroiaShell() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [st, as, fi, no, sc] = await Promise.all([
+      const [st, as, fi, no, sc, rt] = await Promise.all([
         api.getDashboardStats(),
         api.listAssets(),
         api.listFindings(),
         api.listNotifications(),
         api.listScans(),
+        api.listRoutes(),
       ]);
       setStats(st);
       setAssets(as);
       setFindings(fi);
       setNotifications(no);
       setScans(sc);
+      setRoutes(rt);
     } catch {
       // ignore outside Tauri
     }
@@ -218,6 +222,48 @@ function TroiaShell() {
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {routes.length > 0 && (
+                  <div className="space-y-2.5 pt-2">
+                    <h2 className="apple-title text-base font-semibold">
+                      Rotas &amp; Endpoints Descobertos ({routes.length})
+                    </h2>
+                    <div className="apple-card rounded-2xl overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-[12px]">
+                          <thead>
+                            <tr className="border-b border-black/7 dark:border-white/8 text-neutral-500 dark:text-neutral-400">
+                              <th className="py-2.5 px-4 font-medium">URL / Rota</th>
+                              <th className="py-2.5 px-4 font-medium">Origem</th>
+                              <th className="py-2.5 px-4 font-medium">Status</th>
+                              <th className="py-2.5 px-4 font-medium">Retorno</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-black/6 dark:divide-white/6">
+                            {routes.map((r) => (
+                              <tr key={r.id}>
+                                <td className="py-2.5 px-4 font-mono text-blue-600 dark:text-blue-400 break-all">
+                                  {r.url}
+                                </td>
+                                <td className="py-2.5 px-4 whitespace-nowrap">
+                                  <span className="px-2 py-0.5 rounded-full bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 font-medium">
+                                    {r.source}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-4 font-mono whitespace-nowrap">
+                                  {r.status_code}
+                                </td>
+                                <td className="py-2.5 px-4 font-mono text-neutral-500 dark:text-neutral-400">
+                                  {r.response_shape || "-"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

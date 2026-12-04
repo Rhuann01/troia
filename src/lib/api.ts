@@ -7,6 +7,7 @@ import type {
   Finding,
   McpInfo,
   NotificationItem,
+  RouteRecord,
   ScanRecord,
   ScanRunSummary,
   ToolStatus,
@@ -107,6 +108,11 @@ export const api = {
   async listScans(): Promise<ScanRecord[]> {
     if (!isTauri()) return [];
     return invoke<ScanRecord[]>("list_scans");
+  },
+
+  async listRoutes(): Promise<RouteRecord[]> {
+    if (!isTauri()) return [];
+    return invoke<RouteRecord[]>("list_routes");
   },
 
   async runScan(

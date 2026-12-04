@@ -294,6 +294,26 @@ pub fn audit_local_api_and_actions(local_path: &str) -> (Vec<DiscoveredFinding>,
                 }
             }
         }
+
+        // 3. Express / Fastify / Hono route definitions (.get("/...", .post("/...", etc.)
+        for call in [".get(", ".post(", ".put(", ".patch(", ".delete("] {
+            let mut rest = content.as_str();
+            while let Some(idx) = rest.find(call) {
+                let after = rest[idx + call.len()..].trim_start();
+                if let Some(q) = after.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                    if let Some(end) = after[1..].find(q) {
+                        let p = &after[1..1 + end];
+                        if p.starts_with('/') && p.len() > 1 && p.len() < 100 {
+                            routes.push(DiscoveredRoute {
+                                api_path: p.to_string(),
+                                file_path: file_str.clone(),
+                            });
+                        }
+                    }
+                }
+                rest = &rest[idx + call.len()..];
+            }
+        }
     }
 
     (findings, routes)

@@ -10,20 +10,87 @@ pub struct BundleScanResult {
     pub extracted_api_paths: Vec<String>,
 }
 
+fn extract_quoted_at(s: &str) -> Option<String> {
+    let trimmed = s.trim_start();
+    let q = trimmed.chars().next()?;
+    if q != '"' && q != '\'' && q != '`' {
+        return None;
+    }
+    let rest = &trimmed[1..];
+    let end = rest.find(q)?;
+    let val = &rest[..end];
+    if val.is_empty() || val.len() > 140 || val.contains('\n') {
+        None
+    } else {
+        Some(val.to_string())
+    }
+}
+
 fn extract_api_paths_from_js(js: &str) -> Vec<String> {
     let mut paths = HashSet::new();
-    let mut rest = js;
-    while let Some(idx) = rest.find("/api/") {
-        let candidate: String = rest[idx..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || matches!(*c, '/' | '-' | '_' | '.'))
-            .collect();
-        if candidate.len() > 5 && candidate.len() < 80 {
-            paths.insert(candidate);
+
+    // 1. Common API path prefixes anywhere in JS strings
+    for prefix in ["/api/", "/v1/", "/v2/", "/auth/", "/rest/v1/", "/graphql"] {
+        let mut rest = js;
+        while let Some(idx) = rest.find(prefix) {
+            let candidate: String = rest[idx..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(*c, '/' | '-' | '_' | '.'))
+                .collect();
+            if candidate.len() > prefix.len() && candidate.len() < 100 {
+                paths.insert(candidate);
+            }
+            rest = &rest[idx + prefix.len()..];
         }
-        rest = &rest[idx + 5..];
     }
-    paths.into_iter().take(25).collect()
+
+    // 2. fetch("..."), axios.post("..."), .post("..."), .get("..."), .put("..."), .delete("...")
+    for call in ["fetch(", "axios.get(", "axios.post(", "axios.put(", "axios.patch(", "axios.delete(", ".post(", ".get(", ".put(", ".patch(", ".delete("] {
+        let mut rest = js;
+        while let Some(idx) = rest.find(call) {
+            let after = &rest[idx + call.len()..];
+            if let Some(arg) = extract_quoted_at(after) {
+                let clean = arg.split("${").next().unwrap_or(&arg).trim_end_matches('/');
+                if (clean.starts_with('/') || clean.starts_with("http://") || clean.starts_with("https://"))
+                    && !clean.ends_with(".js")
+                    && !clean.ends_with(".css")
+                    && !clean.ends_with(".png")
+                    && !clean.ends_with(".svg")
+                    && clean.len() > 1
+                {
+                    paths.insert(clean.to_string());
+                }
+            }
+            rest = &rest[idx + call.len()..];
+        }
+    }
+
+    paths.into_iter().take(60).collect()
+}
+
+fn extract_js_chunk_refs(js: &str, base_parsed: &Url) -> Vec<String> {
+    let mut chunks = Vec::new();
+    for marker in ["assets/", "_next/static/chunks/", "/assets/", "/_next/static/chunks/"] {
+        let mut rest = js;
+        while let Some(idx) = rest.find(marker) {
+            let candidate: String = rest[idx..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(*c, '/' | '-' | '_' | '.'))
+                .collect();
+            if candidate.ends_with(".js") && candidate.len() < 120 {
+                let rel = if candidate.starts_with('/') {
+                    candidate
+                } else {
+                    format!("/{}", candidate)
+                };
+                if let Ok(resolved) = base_parsed.join(&rel) {
+                    chunks.push(resolved.to_string());
+                }
+            }
+            rest = &rest[idx + marker.len()..];
+        }
+    }
+    chunks
 }
 
 fn find_secret_matches(text: &str) -> Vec<(&'static str, &'static str, String)> {
@@ -100,7 +167,7 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
         }
     }
 
-    // Extract script src="..."
+    // Extract script src="..." and link href="...js" (modulepreload)
     let mut script_urls = HashSet::new();
     let mut rest = html.as_str();
     while let Some(pos) = rest.find("<script") {
@@ -121,13 +188,49 @@ pub async fn audit_web_bundles(base_url: &str) -> BundleScanResult {
             }
         }
     }
+    let mut link_rest = html.as_str();
+    while let Some(pos) = link_rest.find("<link") {
+        link_rest = &link_rest[pos + 5..];
+        if let Some(end_tag) = link_rest.find('>') {
+            let attrs = &link_rest[..end_tag];
+            if let Some(href_pos) = attrs.find("href=") {
+                let after = &attrs[href_pos + 5..];
+                let quote = after.chars().next().unwrap_or('"');
+                if quote == '"' || quote == '\'' {
+                    if let Some(close) = after[1..].find(quote) {
+                        let raw_href = &after[1..1 + close];
+                        if raw_href.ends_with(".js") {
+                            if let Ok(resolved) = base_parsed.join(raw_href) {
+                                script_urls.insert(resolved.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
-    for js_url in script_urls.into_iter().take(12) {
+    let mut queue: Vec<String> = script_urls.iter().cloned().collect();
+    let mut visited = HashSet::new();
+    let mut idx = 0;
+
+    while idx < queue.len() && visited.len() < 35 {
+        let js_url = queue[idx].clone();
+        idx += 1;
+        if !visited.insert(js_url.clone()) {
+            continue;
+        }
         if let Ok(js_resp) = client.get(&js_url).send().await {
             if js_resp.status().is_success() {
                 if let Ok(js_body) = js_resp.text().await {
                     collected_js_text.push_str(&js_body);
                     collected_js_text.push('\n');
+
+                    for chunk in extract_js_chunk_refs(&js_body, &base_parsed) {
+                        if !visited.contains(&chunk) && queue.len() < 40 {
+                            queue.push(chunk);
+                        }
+                    }
 
                     // Detect insecure token storage in localStorage
                     if (js_body.contains("localStorage.setItem") || js_body.contains("sessionStorage.setItem"))
