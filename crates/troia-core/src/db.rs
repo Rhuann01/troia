@@ -655,6 +655,7 @@ impl Database {
         Ok(deleted)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn save_report(
         &self,
         asset_id: Option<&str>,

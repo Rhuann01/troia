@@ -139,7 +139,7 @@ pub fn parse_semgrep_json(raw: &str, target: &str) -> Vec<DiscoveredFinding> {
                 _ => "low",
             };
             DiscoveredFinding {
-                title: format!("SAST: {}", check_id.split('.').last().unwrap_or(check_id)),
+                title: format!("SAST: {}", check_id.split('.').next_back().unwrap_or(check_id)),
                 description: msg.to_string(),
                 category: "Code & SAST".into(),
                 severity: severity.into(),

@@ -178,7 +178,7 @@ pub fn generate_markdown_report_full(
                     if r.response_shape.is_empty() { "-" } else { &r.response_shape }
                 ));
             }
-            out.push_str("\n");
+            out.push('\n');
         }
         if !secondary.is_empty() {
             out.push_str("### Páginas, Recursos Estáticos & Links Externos\n\n");
@@ -194,7 +194,7 @@ pub fn generate_markdown_report_full(
                     if r.response_shape.is_empty() { "-" } else { &r.response_shape }
                 ));
             }
-            out.push_str("\n");
+            out.push('\n');
         }
         out.push_str("---\n\n");
     }
