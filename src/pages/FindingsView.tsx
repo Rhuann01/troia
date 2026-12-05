@@ -156,14 +156,14 @@ export function FindingsView({
       await api.updateFindingStatus(id, status);
       notify({
         kind: "success",
-        title: "Status atualizado",
-        description: `Achado marcado como "${status}".`,
+        title: t("findings.toast.statusUpdated"),
+        description: `${t("findings.toast.markedAs")} "${status}".`,
       });
       onRefresh();
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro ao atualizar status",
+        title: t("findings.toast.statusError"),
         description: String(err),
       });
     }
@@ -196,15 +196,15 @@ export function FindingsView({
       await Promise.all(ids.map((id) => api.updateFindingStatus(id, status)));
       notify({
         kind: "success",
-        title: "Status atualizado",
-        description: `${ids.length} achado(s) marcado(s) como "${status}".`,
+        title: t("findings.toast.statusUpdated"),
+        description: `${ids.length} ${t("findings.toast.markedAs")} "${status}".`,
       });
       setSelectedIds(new Set());
       onRefresh();
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro na atualização em lote",
+        title: t("findings.toast.batchError"),
         description: String(err),
       });
     }
@@ -217,56 +217,56 @@ export function FindingsView({
       const count = await api.deleteFindings(ids);
       notify({
         kind: "info",
-        title: "Achados removidos",
-        description: `${count} achado(s) excluído(s).`,
+        title: t("findings.toast.deletedTitle"),
+        description: `${count} ${t("findings.toast.deletedSuffix")}`,
       });
       setSelectedIds(new Set());
       onRefresh();
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro ao excluir achados",
+        title: t("findings.toast.deleteError"),
         description: String(err),
       });
     }
   };
 
   const explainImpact = (f: Finding): { impact: string; verify: string } => {
-    const t = f.title.toLowerCase();
-    const c = f.category.toLowerCase();
-    if (t.includes("supabase") || t.includes("rls") || t.includes("firebase") || c.includes("database")) {
+    const title = f.title.toLowerCase();
+    const cat = f.category.toLowerCase();
+    if (title.includes("supabase") || title.includes("rls") || title.includes("firebase") || cat.includes("database")) {
       return {
-        impact: "Qualquer pessoa com a chave pública do frontend pode consultar, listar ou até modificar registros diretamente via API do banco sem passar pelo login.",
-        verify: "Vá em Pentest Lab -> 'Banco, RLS & GraphQL' ou clique em Retest após ativar RLS / Security Rules.",
+        impact: t("findings.explain.dbImpact"),
+        verify: t("findings.explain.dbVerify"),
       };
     }
-    if (t.includes("idor") || t.includes("bola")) {
+    if (title.includes("idor") || title.includes("bola")) {
       return {
-        impact: "Um usuário logado consegue acessar dados privados de outros usuários apenas trocando o identificador na URL/requisição.",
-        verify: "Use Importar .HAR com Usuário B ou Pentest Lab -> 'Auth Bypass & Rotas' para confirmar HTTP 403/404.",
+        impact: t("findings.explain.idorImpact"),
+        verify: t("findings.explain.idorVerify"),
       };
     }
-    if (t.includes("unauthenticated") || t.includes("server action") || t.includes("graphql")) {
+    if (title.includes("unauthenticated") || title.includes("server action") || title.includes("graphql")) {
       return {
-        impact: "Visitantes sem login podem chamar este endpoint diretamente e extrair dados internos ou disparar ações do servidor.",
-        verify: "Teste em Pentest Lab -> 'Auth Bypass & Rotas' para confirmar bloqueio HTTP 401/403.",
+        impact: t("findings.explain.authImpact"),
+        verify: t("findings.explain.authVerify"),
       };
     }
-    if (t.includes("secret") || t.includes("key") || t.includes("env") || t.includes("sourcemap") || c.includes("secret")) {
+    if (title.includes("secret") || title.includes("key") || title.includes("env") || title.includes("sourcemap") || cat.includes("secret")) {
       return {
-        impact: "Chaves de API, credenciais ou código-fonte completo podem ser extraídos do navegador/repositório e usados para acessar serviços internos.",
-        verify: "Rotacione/revogue a chave, remova a exposição pública e clique em Retest.",
+        impact: t("findings.explain.secretImpact"),
+        verify: t("findings.explain.secretVerify"),
       };
     }
-    if (t.includes("cors") || t.includes("x-frame-options") || t.includes("csp") || t.includes("hsts")) {
+    if (title.includes("cors") || title.includes("x-frame-options") || title.includes("csp") || title.includes("hsts")) {
       return {
-        impact: "Sem essas defesas, origens externas podem tentar ler respostas autenticadas (CORS) ou embutir seu site em iframes ocultos (Clickjacking).",
-        verify: "Use Pentest Lab -> 'Storage, Upload & CORS' ou 'Headers & Rate Limit' para validar os cabeçalhos.",
+        impact: t("findings.explain.headerImpact"),
+        verify: t("findings.explain.headerVerify"),
       };
     }
     return {
-      impact: "Esta exposição facilita o mapeamento da superfície de ataque, enumeração de rotas/serviços ou encadeamento de falhas.",
-      verify: "Aplique a correção acima e rode o Retest ou o Pentest Lab para confirmar a defesa.",
+      impact: t("findings.explain.defaultImpact"),
+      verify: t("findings.explain.defaultVerify"),
     };
   };
 
@@ -275,13 +275,13 @@ export function FindingsView({
       const savedPath = await api.exportReportFile(format);
       notify({
         kind: "success",
-        title: "Relatório exportado!",
-        description: `Salvo em: ${savedPath}`,
+        title: t("findings.toast.exportedTitle"),
+        description: `${t("findings.toast.savedAt")} ${savedPath}`,
       });
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro ao exportar",
+        title: t("findings.toast.exportError"),
         description: String(err),
       });
     }
@@ -382,17 +382,17 @@ export function FindingsView({
           items={[
             {
               id: "md",
-              label: "Exportar Markdown (.md)",
+              label: t("findings.export.md"),
               onSelect: () => handleExport("markdown"),
             },
             {
               id: "pdf",
-              label: "Exportar HTML / PDF",
+              label: t("findings.export.html"),
               onSelect: () => handleExport("html"),
             },
             {
               id: "sarif",
-              label: "Exportar SARIF (.sarif.json)",
+              label: t("findings.export.sarif"),
               onSelect: () => handleExport("sarif"),
             },
           ]}
@@ -409,10 +409,10 @@ export function FindingsView({
             {findings.length > 0 ? (
               <>
                 <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                  Nenhum achado corresponde aos filtros
+                  {t("findings.emptyFiltered.title")}
                 </h3>
                 <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
-                  Ajuste a busca, severidade ou filtro de asset para visualizar outros registros.
+                  {t("findings.emptyFiltered.desc")}
                 </p>
                 <button
                   type="button"
@@ -423,23 +423,23 @@ export function FindingsView({
                   }}
                   className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-black/6 dark:bg-white/10 text-[13px] font-medium"
                 >
-                  Limpar filtros
+                  {t("findings.emptyFiltered.clear")}
                 </button>
               </>
             ) : (
               <>
                 <h3 className="apple-title text-base font-semibold text-neutral-900 dark:text-neutral-100">
-                  Nenhum achado registrado ainda
+                  {t("findings.emptyAll.title")}
                 </h3>
                 <p className="text-[13px] text-neutral-500 dark:text-neutral-400 max-w-md mx-auto mt-1">
-                  Cadastre seu primeiro app ou site em <strong>Assets</strong> para rodar as auditorias de banco exposto, segredos e APIs.
+                  {t("findings.emptyAll.desc")}
                 </p>
                 <button
                   type="button"
                   onClick={onGoAssets}
                   className="apple-pressable mt-4 px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[13px] font-medium"
                 >
-                  Cadastrar primeiro Asset
+                  {t("findings.emptyAll.cta")}
                 </button>
               </>
             )}
@@ -454,7 +454,7 @@ export function FindingsView({
                       type="button"
                       onClick={toggleAllFiltered}
                       className="text-neutral-400 hover:text-blue-500 flex items-center"
-                      title="Selecionar todos"
+                      title={t("findings.selectAll")}
                     >
                       {allFilteredSelected ? (
                         <CheckSquare className="h-4 w-4 text-blue-500" />
@@ -567,7 +567,7 @@ export function FindingsView({
                         className="apple-pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/8 mr-1"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        Ver
+                        {t("findings.action.view")}
                       </button>
                       <button
                         type="button"
@@ -580,7 +580,7 @@ export function FindingsView({
                             retestingFindingIds.has(f.id) ? "animate-spin" : ""
                           }`}
                         />
-                        {retestingFindingIds.has(f.id) ? "Testando..." : "Retest"}
+                        {retestingFindingIds.has(f.id) ? t("findings.action.testing") : t("findings.action.retest")}
                       </button>
                     </td>
                   </tr>
@@ -602,7 +602,7 @@ export function FindingsView({
           <div className="space-y-5 text-[13px]">
             <div>
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-1">
-                Descrição & Impacto
+                {t("findings.drawer.descImpact")}
               </h4>
               <p className="text-neutral-600 dark:text-neutral-300 leading-relaxed">
                 {selected.description}
@@ -619,7 +619,7 @@ export function FindingsView({
             {selected.remediation && (
               <div>
                 <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-1.5">
-                  Como Corrigir
+                  {t("findings.drawer.howToFix")}
                 </h4>
                 <pre className="p-3.5 rounded-xl bg-neutral-950 text-emerald-300 text-[12px] whitespace-pre-wrap break-words font-mono leading-relaxed">
                   {selected.remediation}
@@ -629,10 +629,10 @@ export function FindingsView({
 
             <div>
               <h4 className="font-semibold text-neutral-900 dark:text-neutral-100 mb-2">
-                Evidências ({evidences.length})
+                {t("findings.drawer.evidences")} ({evidences.length})
               </h4>
               {formattedEvidences.length === 0 ? (
-                <p className="text-neutral-500">Nenhuma evidência bruta anexada.</p>
+                <p className="text-neutral-500">{t("findings.drawer.noEvidence")}</p>
               ) : (
                 <div className="space-y-2.5">
                   {formattedEvidences.map((ev) => (
@@ -654,13 +654,13 @@ export function FindingsView({
               return (
                 <div className="apple-card rounded-xl p-3.5 space-y-2 border border-amber-500/20 bg-amber-500/[0.04]">
                   <h4 className="font-semibold text-neutral-900 dark:text-neutral-100">
-                    O que essa exposição permite &amp; Como testar
+                    {t("findings.drawer.whatAllows")}
                   </h4>
                   <p className="text-[12px] text-neutral-600 dark:text-neutral-300 leading-relaxed">
-                    <strong>Cenário de Risco:</strong> {exp.impact}
+                    <strong>{t("findings.drawer.riskScenario")}</strong> {exp.impact}
                   </p>
                   <p className="text-[12px] text-blue-600 dark:text-blue-400 leading-relaxed">
-                    <strong>Como validar no Troia:</strong> {exp.verify}
+                    <strong>{t("findings.drawer.howToVerify")}</strong> {exp.verify}
                   </p>
                 </div>
               );
@@ -675,8 +675,8 @@ export function FindingsView({
         y={ctxMenu.y}
         header={
           ctxMenu.targetIds.length > 1
-            ? `${ctxMenu.targetIds.length} achados selecionados`
-            : "Ações do achado"
+            ? `${ctxMenu.targetIds.length} ${t("findings.ctx.selectedSuffix")}`
+            : t("findings.ctx.header")
         }
         onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
         items={[
@@ -684,13 +684,13 @@ export function FindingsView({
             ? [
                 {
                   id: "view",
-                  label: "Ver detalhes",
+                  label: t("findings.ctx.viewDetails"),
                   icon: <Eye className="h-3.5 w-3.5 text-blue-500" />,
                   onSelect: () => openDetail(ctxMenu.singleFinding!),
                 },
                 {
                   id: "retest",
-                  label: "Re-testar agora",
+                  label: t("findings.ctx.retestNow"),
                   icon: <RotateCw className="h-3.5 w-3.5 text-indigo-500" />,
                   onSelect: () => startRetestFinding(ctxMenu.singleFinding!, onRefresh),
                 },
@@ -698,25 +698,25 @@ export function FindingsView({
             : []),
           {
             id: "confirm",
-            label: "Confirmar",
+            label: t("findings.ctx.confirm"),
             icon: <ShieldAlert className="h-3.5 w-3.5 text-rose-500" />,
             onSelect: () => batchUpdateStatus("confirmed", ctxMenu.targetIds),
           },
           {
             id: "fixed",
-            label: "Marcar corrigido",
+            label: t("findings.ctx.markFixed"),
             icon: <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />,
             onSelect: () => batchUpdateStatus("fixed", ctxMenu.targetIds),
           },
           {
             id: "fp",
-            label: "Falso positivo",
+            label: t("findings.ctx.falsePositive"),
             icon: <Ban className="h-3.5 w-3.5 text-neutral-500" />,
             onSelect: () => batchUpdateStatus("false_positive", ctxMenu.targetIds),
           },
           {
             id: "delete",
-            label: ctxMenu.targetIds.length > 1 ? "Apagar selecionados" : "Apagar",
+            label: ctxMenu.targetIds.length > 1 ? t("findings.ctx.deleteSelected") : t("findings.ctx.delete"),
             icon: <Trash2 className="h-3.5 w-3.5" />,
             danger: true,
             onSelect: () => batchDelete(ctxMenu.targetIds),

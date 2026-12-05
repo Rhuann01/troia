@@ -32,7 +32,7 @@ export function ReportsView({
   onClearInitialPreview,
 }: ReportsViewProps) {
   const { notify } = useAppleToast();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [reports, setReports] = useState<SavedReport[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [assetFilter, setAssetFilter] = useState<string>("all");
@@ -207,7 +207,7 @@ export function ReportsView({
             value={assetFilter}
             onChange={setAssetFilter}
             options={[
-              { value: "all", label: "Todos os Assets (Geral)", icon: <FolderGit2 className="h-3.5 w-3.5 text-neutral-400" /> },
+              { value: "all", label: t("reports.filter.allAssets"), icon: <FolderGit2 className="h-3.5 w-3.5 text-neutral-400" /> },
               ...assets.map((a) => ({
                 value: a.id,
                 label: a.name,
@@ -220,7 +220,7 @@ export function ReportsView({
             value={genFormat}
             onChange={(v) => setGenFormat(v as "html" | "md" | "sarif")}
             options={[
-              { value: "html", label: "HTML (Visual e PDF)", icon: <FileText className="h-3.5 w-3.5 text-blue-500" /> },
+              { value: "html", label: t("reports.format.htmlOption"), icon: <FileText className="h-3.5 w-3.5 text-blue-500" /> },
               { value: "md", label: "Markdown (.md)", icon: <FileText className="h-3.5 w-3.5 text-emerald-500" /> },
               { value: "sarif", label: "SARIF (.sarif.json)", icon: <FileCode2 className="h-3.5 w-3.5 text-indigo-500" /> },
             ]}
@@ -233,7 +233,7 @@ export function ReportsView({
             className="apple-pressable px-3.5 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-60"
           >
             <Plus className="h-3.5 w-3.5" />
-            {generating ? "Gerando..." : "Gerar Relatório"}
+            {generating ? t("reports.generating") : t("reports.generate")}
           </button>
         </div>
       </div>
@@ -243,10 +243,10 @@ export function ReportsView({
           <div className="py-16 px-6 text-center space-y-2">
             <FileText className="h-9 w-9 mx-auto text-blue-500 opacity-80" />
             <p className="text-[14px] font-medium text-neutral-700 dark:text-neutral-200">
-              Nenhum relatório gerado ainda.
+              {t("reports.emptyTitle")}
             </p>
             <p className="text-[12px] text-neutral-500">
-              Clique em <strong>Gerar Relatório</strong> acima ou exporte direto pelo menu de um card em <strong>Assets</strong>.
+              {t("reports.emptySubtitle")}
             </p>
           </div>
         ) : (
@@ -259,7 +259,7 @@ export function ReportsView({
                       type="button"
                       onClick={toggleAll}
                       className="text-neutral-400 hover:text-blue-500 flex items-center"
-                      title="Selecionar todos"
+                      title={t("reports.selectAll")}
                     >
                       {selectedIds.size === reports.length &&
                       reports.length > 0 ? (
@@ -269,11 +269,11 @@ export function ReportsView({
                       )}
                     </button>
                   </th>
-                  <th className="py-3 px-4">Relatório</th>
-                  <th className="py-3 px-4">Asset / App</th>
-                  <th className="py-3 px-4">Formato</th>
-                  <th className="py-3 px-4">Resumo</th>
-                  <th className="py-3 px-4 text-right">Ações</th>
+                  <th className="py-3 px-4">{t("reports.col.report")}</th>
+                  <th className="py-3 px-4">{t("reports.col.asset")}</th>
+                  <th className="py-3 px-4">{t("reports.col.format")}</th>
+                  <th className="py-3 px-4">{t("reports.col.summary")}</th>
+                  <th className="py-3 px-4 text-right">{t("reports.col.actions")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-black/6 dark:divide-white/6 text-[13px]">
@@ -315,7 +315,7 @@ export function ReportsView({
                       <td className="py-3.5 px-4 font-medium text-neutral-900 dark:text-neutral-100">
                         <div>{r.title}</div>
                         <div className="text-[11px] text-neutral-400 font-mono">
-                          {new Date(r.created_at).toLocaleString("pt-BR")}
+                          {new Date(r.created_at).toLocaleString(lang)}
                         </div>
                       </td>
                       <td className="py-3.5 px-4">
@@ -333,7 +333,7 @@ export function ReportsView({
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-[12px] text-neutral-500">
-                        {r.findings_count} achado(s) • {r.routes_count} rota(s)
+                        {r.findings_count} {t("reports.summary.findings")} • {r.routes_count} {t("reports.summary.routes")}
                       </td>
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <button
@@ -342,7 +342,7 @@ export function ReportsView({
                           className="apple-pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium hover:bg-black/5 dark:hover:bg-white/8 mr-1"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          Visualizar
+                          {t("reports.action.view")}
                         </button>
                         <button
                           type="button"
@@ -350,7 +350,7 @@ export function ReportsView({
                           className="apple-pressable inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-500/10"
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Baixar
+                          {t("reports.action.download")}
                         </button>
                       </td>
                     </tr>
@@ -393,8 +393,8 @@ export function ReportsView({
                       {preview.title}
                     </h3>
                     <p className="text-[11px] text-neutral-500">
-                      {preview.asset_name} • {preview.findings_count} achado(s) •{" "}
-                      {preview.routes_count} rota(s)
+                      {preview.asset_name} • {preview.findings_count} {t("reports.summary.findings")} •{" "}
+                      {preview.routes_count} {t("reports.summary.routes")}
                     </p>
                   </div>
                 </div>
@@ -406,7 +406,7 @@ export function ReportsView({
                     className="apple-card apple-pressable px-3 py-1.5 rounded-xl text-[12px] font-medium flex items-center gap-1.5"
                   >
                     <Copy className="h-3.5 w-3.5" />
-                    Copiar
+                    {t("reports.action.copy")}
                   </button>
                   <button
                     type="button"
@@ -414,16 +414,16 @@ export function ReportsView({
                     className="apple-pressable px-3 py-1.5 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[12px] font-medium flex items-center gap-1.5"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Salvar arquivo...
+                    {t("reports.action.saveFile")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPreview(null)}
                     className="apple-pressable px-2.5 py-1.5 rounded-xl bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 text-[12px] font-medium flex items-center gap-1"
-                    title="Fechar visualizador"
+                    title={t("reports.action.closeViewer")}
                   >
                     <X className="h-4 w-4" />
-                    Fechar
+                    {t("reports.action.close")}
                   </button>
                 </div>
               </div>
@@ -454,8 +454,8 @@ export function ReportsView({
         y={ctxMenu.y}
         header={
           ctxMenu.targetIds.length > 1
-            ? `${ctxMenu.targetIds.length} relatórios selecionados`
-            : "Ações do relatório"
+            ? `${ctxMenu.targetIds.length} ${t("reports.ctx.selectedSuffix")}`
+            : t("reports.ctx.header")
         }
         onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
         items={[
@@ -463,19 +463,19 @@ export function ReportsView({
             ? [
                 {
                   id: "view",
-                  label: "Visualizar",
+                  label: t("reports.action.view"),
                   icon: <Eye className="h-3.5 w-3.5 text-blue-500" />,
                   onSelect: () => setPreview(ctxMenu.singleReport!),
                 },
                 {
                   id: "download",
-                  label: "Salvar arquivo",
+                  label: t("reports.ctx.save"),
                   icon: <Download className="h-3.5 w-3.5 text-emerald-500" />,
                   onSelect: () => handleDownload(ctxMenu.singleReport!),
                 },
                 {
                   id: "copy",
-                  label: "Copiar conteúdo",
+                  label: t("reports.ctx.copyContent"),
                   icon: <Copy className="h-3.5 w-3.5 text-indigo-500" />,
                   onSelect: () => copyContent(ctxMenu.singleReport!.content),
                 },
@@ -483,7 +483,7 @@ export function ReportsView({
             : []),
           {
             id: "delete",
-            label: ctxMenu.targetIds.length > 1 ? "Apagar selecionados" : "Apagar",
+            label: ctxMenu.targetIds.length > 1 ? t("reports.ctx.deleteSelected") : t("reports.ctx.delete"),
             icon: <Trash2 className="h-3.5 w-3.5" />,
             danger: true,
             onSelect: () => handleDeleteSelected(ctxMenu.targetIds),

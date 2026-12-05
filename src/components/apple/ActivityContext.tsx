@@ -5,6 +5,7 @@ import { Check, Copy, Loader2, Terminal, Trash2 } from "lucide-react";
 import { AppleDrawer } from "./AppleDrawer";
 import { useAppleToast } from "./AppleToast";
 import { api } from "../../lib/api";
+import { useI18n } from "../../lib/i18n";
 import type { Asset, Finding, ToolStatus } from "../../types";
 
 interface LogEntry {
@@ -41,6 +42,7 @@ const isTauri = () =>
 
 export function TroiaActivityProvider({ children }: { children: React.ReactNode }) {
   const { notify } = useAppleToast();
+  const { lang, t } = useI18n();
   const [scanningAssetIds, setScanningAssetIds] = useState<Set<string>>(new Set());
   const [installingToolIds, setInstallingToolIds] = useState<Set<string>>(new Set());
   const [retestingFindingIds, setRetestingFindingIds] = useState<Set<string>>(new Set());
@@ -60,7 +62,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const appendLog = useCallback((message: string) => {
-    const time = new Date().toLocaleTimeString("pt-BR", {
+    const time = new Date().toLocaleTimeString(lang, {
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
@@ -69,7 +71,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
       ...prev.slice(-149),
       { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, time, message },
     ]);
-  }, []);
+  }, [lang]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -109,8 +111,8 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
     ) => {
       setScanningAssetIds((prev) => new Set(prev).add(asset.id));
       setProgress(5);
-      setStatusLabel(`Iniciando scan em ${asset.name}...`);
-      appendLog(`[${asset.name}] Scan iniciado`);
+      setStatusLabel(`${t("activity.scanStartPrefix")} ${asset.name}...`);
+      appendLog(`[${asset.name}] Scan started`);
       try {
         const summary = await api.runScan(asset.id, profileOverride, includeExternal);
         notify({
@@ -120,15 +122,15 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
               : summary.findings_count > 0
               ? "warning"
               : "success",
-          title: `Scan concluído: ${summary.asset_name}`,
-          description: `${summary.findings_count} achado(s) (${summary.critical_count} críticos, ${summary.high_count} altos).`,
+          title: `${t("activity.scanDoneTitle")} ${summary.asset_name}`,
+          description: `${summary.findings_count} ${t("activity.scanDoneFindings")} (${summary.critical_count} ${t("activity.scanDoneCrit")}, ${summary.high_count} ${t("activity.scanDoneHigh")}).`,
         });
         onDone?.();
       } catch (err) {
-        appendLog(`[${asset.name}] ERRO: ${String(err)}`);
+        appendLog(`[${asset.name}] ERROR: ${String(err)}`);
         notify({
           kind: "error",
-          title: "Falha ao executar scan",
+          title: t("activity.scanErrorTitle"),
           description: String(err),
         });
       } finally {
@@ -139,30 +141,30 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
         });
       }
     },
-    [appendLog, notify]
+    [appendLog, notify, t]
   );
 
   const startInstallTool = useCallback(
     async (tool: ToolStatus, onDone?: () => void) => {
       setInstallingToolIds((prev) => new Set(prev).add(tool.id));
       setProgress(35);
-      setStatusLabel(`Instalando ${tool.name}...`);
-      appendLog(`[Tools] Instalando ${tool.name}...`);
+      setStatusLabel(`${t("activity.installStatusPrefix")} ${tool.name}...`);
+      appendLog(`[Tools] Installing ${tool.name}...`);
       try {
         const msg = await api.installTool(tool.id);
         setProgress(100);
         appendLog(`[Tools] ${tool.name}: ${msg}`);
         notify({
           kind: "success",
-          title: `${tool.name} pronto!`,
+          title: `${tool.name} ${t("activity.installReadySuffix")}`,
           description: msg,
         });
         onDone?.();
       } catch (err) {
-        appendLog(`[Tools] ERRO ${tool.name}: ${String(err)}`);
+        appendLog(`[Tools] ERROR ${tool.name}: ${String(err)}`);
         notify({
           kind: "error",
-          title: `Não foi possível instalar ${tool.name}`,
+          title: `${t("activity.installErrorPrefix")} ${tool.name}`,
           description: String(err),
         });
       } finally {
@@ -173,34 +175,34 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
         });
       }
     },
-    [appendLog, notify]
+    [appendLog, notify, t]
   );
 
   const startRetestFinding = useCallback(
     async (finding: Finding, onDone?: () => void) => {
       setRetestingFindingIds((prev) => new Set(prev).add(finding.id));
       setProgress(40);
-      setStatusLabel(`Re-testando: ${finding.title}...`);
-      appendLog(`[Retest] Re-testando "${finding.title}"`);
+      setStatusLabel(`${t("activity.retestStatusPrefix")} ${finding.title}...`);
+      appendLog(`[Retest] Re-testing "${finding.title}"`);
       try {
         const fixed = await api.retestFinding(finding.id);
         setProgress(100);
         appendLog(
-          `[Retest] "${finding.title}" -> ${fixed ? "CORRIGIDO (fixed)" : "ainda reproduzindo"}`
+          `[Retest] "${finding.title}" -> ${fixed ? "FIXED" : "still reproducible"}`
         );
         notify({
           kind: fixed ? "success" : "warning",
-          title: fixed ? "Vulnerabilidade corrigida!" : "Ainda reproduzindo",
+          title: fixed ? t("activity.retestFixedTitle") : t("activity.retestStillTitle"),
           description: fixed
-            ? `"${finding.title}" não foi mais detectada e foi marcada como fixed.`
-            : `"${finding.title}" ainda está presente no último retest.`,
+            ? `"${finding.title}" ${t("activity.retestFixedSuffix")}`
+            : `"${finding.title}" ${t("activity.retestStillSuffix")}`,
         });
         onDone?.();
       } catch (err) {
-        appendLog(`[Retest] ERRO: ${String(err)}`);
+        appendLog(`[Retest] ERROR: ${String(err)}`);
         notify({
           kind: "error",
-          title: "Erro no Retest",
+          title: t("activity.retestErrorTitle"),
           description: String(err),
         });
       } finally {
@@ -259,7 +261,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                   <Terminal className="h-3.5 w-3.5 text-neutral-500 shrink-0" />
                 )}
                 <span className="text-[12px] font-medium text-neutral-800 dark:text-neutral-100 truncate">
-                  {isBusy ? statusLabel || "Processando..." : "Última execução concluída"}
+                  {isBusy ? statusLabel || t("activity.processing") : t("activity.lastDone")}
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -270,11 +272,11 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                       for (const id of scanningAssetIds) {
                         api.cancelScan(id);
                       }
-                      appendLog("[Scan] Solicitação de cancelamento enviada...");
+                      appendLog(t("activity.cancelLog"));
                     }}
                     className="apple-pressable text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline"
                   >
-                    Cancelar
+                    {t("activity.cancel")}
                   </button>
                 )}
                 <button
@@ -282,7 +284,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                   onClick={() => setDrawerOpen(true)}
                   className="apple-pressable text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
                 >
-                  Ver logs
+                  {t("activity.viewLogs")}
                 </button>
               </div>
             </div>
@@ -305,13 +307,13 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
       <AppleDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        title="Logs de Execução"
-        subtitle="Progresso em tempo real dos auditores, scanners e webhooks"
+        title={t("activity.drawerTitle")}
+        subtitle={t("activity.drawerSubtitle")}
       >
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[12px] text-neutral-500">
-              {logs.length} evento(s) registrado(s)
+              {logs.length} {t("activity.eventsRecorded")}
             </span>
             {logs.length > 0 && (
               <div className="flex items-center gap-3">
@@ -326,8 +328,8 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                       setCopiedLogs(true);
                       notify({
                         kind: "success",
-                        title: "Logs copiados",
-                        description: `${logs.length} evento(s) copiados para a área de transferência.`,
+                        title: t("activity.copiedTitle"),
+                        description: `${logs.length} ${t("activity.copiedDesc")}`,
                       });
                       if (copiedTimerRef.current !== null) {
                         window.clearTimeout(copiedTimerRef.current);
@@ -336,8 +338,8 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                     } catch {
                       notify({
                         kind: "error",
-                        title: "Falha ao copiar",
-                        description: "Não foi possível acessar a área de transferência.",
+                        title: t("activity.copyErrorTitle"),
+                        description: t("activity.copyErrorDesc"),
                       });
                     }
                   }}
@@ -346,12 +348,12 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                   {copiedLogs ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-500" />
-                      <span className="text-emerald-600 dark:text-emerald-400">Copiado</span>
+                      <span className="text-emerald-600 dark:text-emerald-400">{t("activity.copied")}</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3.5 w-3.5" />
-                      Copiar tudo
+                      {t("activity.copyAll")}
                     </>
                   )}
                 </button>
@@ -361,7 +363,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
                   className="apple-pressable text-[12px] text-neutral-500 hover:text-rose-500 flex items-center gap-1"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Limpar
+                  {t("activity.clear")}
                 </button>
               </div>
             )}
@@ -369,7 +371,7 @@ export function TroiaActivityProvider({ children }: { children: React.ReactNode 
 
           <div className="rounded-2xl bg-neutral-950 text-neutral-200 p-3.5 font-mono text-[11px] space-y-1.5 max-h-[70vh] overflow-y-auto select-text">
             {logs.length === 0 ? (
-              <div className="text-neutral-500">Nenhum log registrado nesta sessão.</div>
+              <div className="text-neutral-500">{t("activity.noLogs")}</div>
             ) : (
               logs.map((l) => (
                 <div key={l.id} className="leading-relaxed break-words">

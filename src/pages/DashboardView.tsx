@@ -270,8 +270,8 @@ export function DashboardView({
                 />
                 <span className="text-neutral-700 dark:text-neutral-200">
                   {isScanning
-                    ? `Auditoria ativa em ${scanningAssetIds.size} alvo(s)...`
-                    : "Troia AppSec Engine • Pronto para combate"}
+                    ? `${t("dashboard.status.scanningPrefix")} ${scanningAssetIds.size} ${t("dashboard.status.scanningSuffix")}`
+                    : t("dashboard.status.ready")}
                 </span>
               </div>
 
@@ -289,10 +289,10 @@ export function DashboardView({
                     <TrendingUp className="h-3 w-3" />
                   )}
                   {scanDelta === 0
-                    ? "Estável vs scan anterior"
+                    ? t("dashboard.delta.stable")
                     : scanDelta < 0
-                    ? `${Math.abs(scanDelta)} falha(s) a menos`
-                    : `+${scanDelta} achado(s) vs anterior`}
+                    ? `${Math.abs(scanDelta)} ${t("dashboard.delta.lessSuffix")}`
+                    : `+${scanDelta} ${t("dashboard.delta.moreSuffix")}`}
                 </span>
               )}
             </div>
@@ -328,14 +328,14 @@ export function DashboardView({
                     ? "bg-purple-500 text-white"
                     : "apple-card"
                 }`}
-                title="Oculta domínios, URLs e caminhos locais na tela para apresentações e gravações"
+                title={t("dashboard.privacy.tooltip")}
               >
                 {mediaMode ? (
                   <EyeOff className="h-3.5 w-3.5" />
                 ) : (
                   <Eye className="h-3.5 w-3.5 text-purple-500" />
                 )}
-                {mediaMode ? "Privacidade: ON" : "Modo Privacidade"}
+                {mediaMode ? t("dashboard.privacy.on") : t("dashboard.privacy.off")}
               </button>
               <button
                 type="button"
@@ -388,13 +388,13 @@ export function DashboardView({
               </div>
               <div className="text-[14px] font-semibold text-neutral-900 dark:text-neutral-100 mt-0.5">
                 {score >= 85
-                  ? "Postura Sólida"
+                  ? t("dashboard.posture.solid")
                   : score >= 60
-                  ? "Atenção Requerida"
-                  : "Risco Elevado"}
+                  ? t("dashboard.posture.attention")
+                  : t("dashboard.posture.elevated")}
               </div>
               <div className="text-[11px] text-neutral-500 mt-0.5">
-                {stats.pending} pendente(s)
+                {stats.pending} {t("dashboard.score.pendingSuffix")}
               </div>
             </div>
           </div>
@@ -408,14 +408,14 @@ export function DashboardView({
           className="apple-card apple-pressable cursor-pointer rounded-2xl p-4"
         >
           <div className="flex items-center justify-between text-[12px] text-neutral-500">
-            <span>Assets Monitorados</span>
+            <span>{t("dashboard.kpi.assets")}</span>
             <ShieldCheck className="h-4 w-4 text-blue-500" />
           </div>
           <div className="apple-display text-2xl font-bold mt-2">
             {stats.assets_count}
           </div>
           <div className="text-[11px] text-neutral-400 mt-1">
-            Escopo com whitelist ativa
+            {t("dashboard.kpi.assetsSub")}
           </div>
         </div>
 
@@ -424,7 +424,7 @@ export function DashboardView({
           className="apple-card apple-pressable cursor-pointer rounded-2xl p-4"
         >
           <div className="flex items-center justify-between text-[12px] text-neutral-500">
-            <span>Críticos + Altos</span>
+            <span>{t("dashboard.kpi.critHigh")}</span>
             <AlertTriangle className="h-4 w-4 text-rose-500" />
           </div>
           <div className="apple-display text-2xl font-bold mt-2 text-rose-500">
@@ -440,14 +440,14 @@ export function DashboardView({
           className="apple-card apple-pressable cursor-pointer rounded-2xl p-4"
         >
           <div className="flex items-center justify-between text-[12px] text-neutral-500">
-            <span>Rotas Mapeadas</span>
+            <span>{t("dashboard.kpi.routes")}</span>
             <Radar className="h-4 w-4 text-indigo-500" />
           </div>
           <div className="apple-display text-2xl font-bold mt-2 text-indigo-500">
             {routes.length}
           </div>
           <div className="text-[11px] text-neutral-400 mt-1">
-            {functionalRoutes} endpoint(s) funcionais
+            {functionalRoutes} {t("dashboard.kpi.routesSuffix")}
           </div>
         </div>
 
@@ -456,14 +456,14 @@ export function DashboardView({
           className="apple-card apple-pressable cursor-pointer rounded-2xl p-4"
         >
           <div className="flex items-center justify-between text-[12px] text-neutral-500">
-            <span>Arsenal de Scanners</span>
+            <span>{t("dashboard.kpi.arsenal")}</span>
             <Cpu className="h-4 w-4 text-emerald-500" />
           </div>
           <div className="apple-display text-2xl font-bold mt-2 text-emerald-500">
             {installedTools}/{tools.length}
           </div>
           <div className="text-[11px] text-neutral-400 mt-1">
-            Auditores + CLI Linux
+            {t("dashboard.kpi.arsenalSub")}
           </div>
         </div>
       </div>
@@ -474,10 +474,10 @@ export function DashboardView({
           <div className="flex items-center justify-between">
             <div>
               <h3 className="apple-title text-sm font-semibold">
-                Distribuição de Severidade
+                {t("dashboard.severity.title")}
               </h3>
               <p className="text-[12px] text-neutral-500">
-                {stats.total_findings} achado(s) consolidados no banco
+                {stats.total_findings} {t("dashboard.severity.consolidatedSuffix")}
               </p>
             </div>
             <button
@@ -485,7 +485,7 @@ export function DashboardView({
               onClick={() => onNavigate("findings")}
               className="apple-pressable text-[12px] text-blue-500 font-medium flex items-center gap-1"
             >
-              Ver Findings <ArrowUpRight className="h-3.5 w-3.5" />
+              {t("dashboard.severity.viewFindings")} <ArrowUpRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -546,12 +546,12 @@ export function DashboardView({
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-indigo-500" />
             <h3 className="apple-title text-sm font-semibold">
-              Radar de Stack & OS
+              {t("dashboard.radar.title")}
             </h3>
           </div>
           {uniqueStacks.length === 0 ? (
             <p className="text-[12px] text-neutral-500 leading-relaxed">
-              Rode um scan em <strong>Assets</strong> para identificar automaticamente OS, servidor, backend e frontend.
+              {t("dashboard.radar.empty")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -575,7 +575,7 @@ export function DashboardView({
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-rose-500" />
               <h3 className="apple-title text-sm font-semibold">
-                Últimos Achados Detectados
+                {t("dashboard.recentFindings.title")}
               </h3>
             </div>
             <span className="text-[11px] text-neutral-400">
@@ -584,7 +584,7 @@ export function DashboardView({
           </div>
           {topFindings.length === 0 ? (
             <p className="text-[12px] text-neutral-500 py-4 text-center">
-              Nenhuma vulnerabilidade registrada ainda.
+              {t("dashboard.recentFindings.empty")}
             </p>
           ) : (
             <div className="space-y-2">
@@ -626,16 +626,16 @@ export function DashboardView({
             <div className="flex items-center gap-2">
               <Activity className="h-4 w-4 text-blue-500" />
               <h3 className="apple-title text-sm font-semibold">
-                Telemetria de Scans Recentes
+                {t("dashboard.recentScans.title")}
               </h3>
             </div>
             <span className="text-[11px] text-neutral-400">
-              {scans.length} execução(ões)
+              {scans.length} {t("dashboard.recentScans.runsSuffix")}
             </span>
           </div>
           {recentScans.length === 0 ? (
             <p className="text-[12px] text-neutral-500 py-4 text-center">
-              Nenhuma auditoria executada ainda.
+              {t("dashboard.recentScans.empty")}
             </p>
           ) : (
             <div className="space-y-2">
@@ -649,7 +649,7 @@ export function DashboardView({
                       {s.asset_name}
                     </div>
                     <div className="text-[11px] text-neutral-500 truncate">
-                      Perfil: {s.profile} • {s.modules.join(", ")}
+                      {t("dashboard.recentScans.profile")} {s.profile} • {s.modules.join(", ")}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -657,7 +657,7 @@ export function DashboardView({
                       {s.status}
                     </div>
                     <div className="text-[11px] text-neutral-500">
-                      {s.findings_count} achado(s)
+                      {s.findings_count} {t("dashboard.recentScans.findingsSuffix")}
                     </div>
                   </div>
                 </div>
@@ -681,7 +681,7 @@ export function DashboardView({
             <motion.div
               role="dialog"
               aria-modal="true"
-              aria-label="Boletim do Dev"
+              aria-label={t("dashboard.card.ariaLabel")}
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -690,7 +690,7 @@ export function DashboardView({
             >
               <div className="flex items-center justify-between">
                 <h3 className="apple-title text-base font-semibold">
-                  Boletim do Dev (Card Social)
+                  {t("dashboard.card.modalTitle")}
                 </h3>
                 <button
                   type="button"
@@ -713,12 +713,12 @@ export function DashboardView({
                         TROIA AppSec Studio
                       </div>
                       <div className="text-[11px] text-slate-400">
-                        Boletim de Auditoria
+                        {t("dashboard.card.subtitle")}
                       </div>
                     </div>
                   </div>
                   <span className="text-[11px] font-mono text-slate-400">
-                    {stats.assets_count} alvo(s)
+                    {stats.assets_count} {t("dashboard.card.targetsSuffix")}
                   </span>
                 </div>
 
@@ -729,7 +729,7 @@ export function DashboardView({
                   <div>
                     <div className="text-lg font-bold">Score {score}/100</div>
                     <div className="text-[12px] text-slate-300">
-                      {stats.total_findings} achado(s) • {routes.length} rota(s)
+                      {stats.total_findings} {t("dashboard.card.findingsWord")} • {routes.length} {t("dashboard.card.routesWord")}
                     </div>
                   </div>
                 </div>
@@ -752,7 +752,7 @@ export function DashboardView({
                   onClick={() => setCardModalOpen(false)}
                   className="apple-card apple-pressable px-3.5 py-2 rounded-xl text-[12px] font-medium"
                 >
-                  Fechar
+                  {t("dashboard.card.close")}
                 </button>
                 <button
                   type="button"
@@ -760,7 +760,7 @@ export function DashboardView({
                   className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-[12px] font-medium flex items-center gap-1.5"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Baixar Card PNG (1080×1080)
+                  {t("dashboard.card.downloadPng")}
                 </button>
               </div>
             </motion.div>
