@@ -30,56 +30,56 @@ interface AttackLabViewProps {
 const VECTORS = [
   {
     id: "clickjacking",
-    label: "Clickjacking Visual (Iframe)",
-    desc: "Checa X-Frame-Options/CSP e permite abrir prévia local em iframe se o site aceitar ser embutido.",
+    labelKey: "pentest.vec.clickjacking.label" as const,
+    descKey: "pentest.vec.clickjacking.desc" as const,
     icon: <Frame className="h-4 w-4 text-purple-500" />,
   },
   {
     id: "dev_leftovers",
-    label: "Esqueceu em Dev",
-    desc: "Caça /.git/HEAD, /.env real, /swagger, /docs, /graphiql e phpinfo.php deixados ligados.",
+    labelKey: "pentest.vec.devLeftovers.label" as const,
+    descKey: "pentest.vec.devLeftovers.desc" as const,
     icon: <Ghost className="h-4 w-4 text-pink-500" />,
   },
   {
     id: "cookie_xray",
-    label: "Raio-X de Cookies & Sessão",
-    desc: "Inspeciona headers Set-Cookie para detectar falta de HttpOnly, Secure ou SameSite.",
+    labelKey: "pentest.vec.cookieXray.label" as const,
+    descKey: "pentest.vec.cookieXray.desc" as const,
     icon: <Cookie className="h-4 w-4 text-amber-500" />,
   },
   {
     id: "open_redirect",
-    label: "Open Redirect Check",
-    desc: "Testa ?next=, ?redirect=, ?returnTo= e ?url= para ver se redireciona para domínios externos.",
+    labelKey: "pentest.vec.openRedirect.label" as const,
+    descKey: "pentest.vec.openRedirect.desc" as const,
     icon: <ExternalLink className="h-4 w-4 text-cyan-500" />,
   },
   {
     id: "auth_bypass",
-    label: "Auth Bypass & Rotas",
-    desc: "Testa rotas /api e /admin descobertas sem cookie/token para ver se vazam JSON.",
+    labelKey: "pentest.vec.authBypass.label" as const,
+    descKey: "pentest.vec.authBypass.desc" as const,
     icon: <GlobeLock className="h-4 w-4 text-rose-500" />,
   },
   {
     id: "storage_cors",
-    label: "Storage, Upload & CORS",
-    desc: "Verifica métodos OPTIONS/PUT/DELETE e reflexão CORS sem alterar arquivos no alvo.",
+    labelKey: "pentest.vec.storageCors.label" as const,
+    descKey: "pentest.vec.storageCors.desc" as const,
     icon: <HardDrive className="h-4 w-4 text-orange-500" />,
   },
   {
     id: "db_graphql",
-    label: "Banco, RLS & GraphQL",
-    desc: "Checa Introspection GraphQL e schemas REST/OpenAPI expostos sem login.",
+    labelKey: "pentest.vec.dbGraphql.label" as const,
+    descKey: "pentest.vec.dbGraphql.desc" as const,
     icon: <Database className="h-4 w-4 text-indigo-500" />,
   },
   {
     id: "headers_ratelimit",
-    label: "Headers & Rate Limit (Burst 8x)",
-    desc: "Envia 8 reqs HEAD leves, plota latência e verifica 429, Rate-Limit, CSP e HSTS.",
+    labelKey: "pentest.vec.headersRatelimit.label" as const,
+    descKey: "pentest.vec.headersRatelimit.desc" as const,
     icon: <Zap className="h-4 w-4 text-blue-500" />,
   },
   {
     id: "defacement_risk",
-    label: "Detecção de Risco de Defacement",
-    desc: "Verifica CSP, nosniff, métodos PUT/WebDAV, scripts externos sem SRI e upload público sem alterar o alvo.",
+    labelKey: "pentest.vec.defacement.label" as const,
+    descKey: "pentest.vec.defacement.desc" as const,
     icon: <Paintbrush className="h-4 w-4 text-fuchsia-500" />,
     hidden: true,
   },
@@ -109,8 +109,8 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
     if (!activeAssetId) {
       notify({
         kind: "error",
-        title: "Nenhum Asset selecionado",
-        description: "Cadastre um asset com URL autorizada primeiro.",
+        title: t("pentest.toast.noAsset"),
+        description: t("pentest.toast.noAssetDesc"),
       });
       return;
     }
@@ -126,16 +126,16 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
       const vulns = res.filter((r) => r.vulnerable).length;
       notify({
         kind: vulns > 0 ? "warning" : "success",
-        title: "Verificação concluída",
+        title: t("pentest.toast.doneTitle"),
         description:
           vulns > 0
-            ? `${vulns} ponto(s) de exposição observado(s) na reação do alvo.`
-            : "Alvo reagiu dentro do esperado nos endpoints testados.",
+            ? `${vulns} ${t("pentest.toast.doneVulnsSuffix")}`
+            : t("pentest.toast.doneClean"),
       });
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro no Pentest Lab",
+        title: t("pentest.toast.errorTitle"),
         description: String(err),
       });
     } finally {
@@ -156,7 +156,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
         </div>
 
         <span
-          title="Whitelist é a lista de domínios autorizados que você cadastrou no Asset. O Troia bloqueia qualquer teste fora dela."
+          title={t("pentest.scopeTooltip")}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 text-[11px] font-semibold cursor-help"
         >
           <ShieldCheck className="h-3.5 w-3.5" />
@@ -186,12 +186,12 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
 
         <div className="flex-1 min-w-[220px]">
           <label className="block text-[11px] font-semibold uppercase tracking-wider text-neutral-400 mb-1.5">
-            Rota / Endpoint Específico (opcional)
+            {t("pentest.customPathLabel")}
           </label>
           <input
             value={customPath}
             onChange={(e) => setCustomPath(e.target.value)}
-            placeholder="Ex: /api/upload ou /api/users"
+            placeholder={t("pentest.customPathPlaceholder")}
             className="apple-card w-full px-3 py-2 rounded-xl text-[12.5px] font-mono outline-none focus:ring-2 focus:ring-blue-500/40"
           />
         </div>
@@ -210,11 +210,11 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                 <div className="flex items-center gap-2">
                   {v.icon}
                   <h3 className="apple-title text-sm font-semibold">
-                    {v.label}
+                    {t(v.labelKey)}
                   </h3>
                 </div>
                 <p className="text-[12px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
-                  {v.desc}
+                  {t(v.descKey)}
                 </p>
               </div>
               <button
@@ -228,7 +228,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                 ) : (
                   <Play className="h-3.5 w-3.5" />
                 )}
-                {busy ? "Testando..." : "Testar"}
+                {busy ? t("pentest.action.testing") : t("pentest.action.test")}
               </button>
             </div>
           );
@@ -240,7 +240,7 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
         <div className="space-y-3">
           <h2 className="apple-title text-base font-semibold flex items-center gap-2">
             <Crosshair className="h-4 w-4 text-blue-500" />
-            Reação Observada no Alvo ({results.length})
+            {t("pentest.results.title")} ({results.length})
           </h2>
           <div className="space-y-3">
             {results.map((r, idx) => {
@@ -272,14 +272,14 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                   </div>
 
                   <div className="text-[12px] text-neutral-700 dark:text-neutral-200">
-                    <strong>Reação:</strong> {r.reaction_summary}
+                    <strong>{t("pentest.results.reaction")}</strong> {r.reaction_summary}
                   </div>
 
                   {/* Mini Latency Bar Chart for Burst */}
                   {r.latencies_ms && r.latencies_ms.length > 1 && (
                     <div className="p-3 rounded-xl bg-black/[0.025] dark:bg-white/[0.035] space-y-1.5">
                       <div className="text-[11px] font-semibold text-neutral-500">
-                        Latência por requisição ({r.latencies_ms.length}x burst)
+                        {t("pentest.results.latencyBurst")} ({r.latencies_ms.length}x burst)
                       </div>
                       <div className="flex items-end gap-1.5 h-12">
                         {r.latencies_ms.map((ms, i) => (
@@ -312,8 +312,8 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
                       >
                         <Frame className="h-3.5 w-3.5" />
                         {showIframeUrl === r.target_url
-                          ? "Fechar prévia do Iframe"
-                          : "Testar prévia visual em Iframe (PoC local)"}
+                          ? t("pentest.results.closeIframe")
+                          : t("pentest.results.openIframe")}
                       </button>
 
                       {showIframeUrl === r.target_url &&
@@ -346,11 +346,11 @@ export function AttackLabView({ assets }: AttackLabViewProps) {
 
                   <div className="p-3 rounded-xl bg-black/[0.03] dark:bg-white/[0.04] text-[12px] space-y-1">
                     <div>
-                      <strong>O que essa exposição permite:</strong>{" "}
+                      <strong>{t("pentest.results.whatAllows")}</strong>{" "}
                       {r.impact_explanation}
                     </div>
                     <div className="text-emerald-700 dark:text-emerald-300">
-                      <strong>Recomendação:</strong> {r.recommendation}
+                      <strong>{t("pentest.results.recommendation")}</strong> {r.recommendation}
                     </div>
                   </div>
 

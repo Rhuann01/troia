@@ -161,15 +161,15 @@ export function AssetsView({
         await api.updateAsset(editingId, payload);
         notify({
           kind: "success",
-          title: "Asset atualizado",
-          description: `${name} atualizado com sucesso.`,
+          title: t("assets.toast.updatedTitle"),
+          description: `${name} ${t("assets.toast.updatedDesc")}`,
         });
       } else {
         await api.createAsset(payload);
         notify({
           kind: "success",
-          title: "Asset cadastrado",
-          description: `${name} adicionado com whitelist de escopo.`,
+          title: t("assets.toast.createdTitle"),
+          description: `${name} ${t("assets.toast.createdDesc")}`,
         });
       }
 
@@ -179,7 +179,7 @@ export function AssetsView({
     } catch (err) {
       notify({
         kind: "error",
-        title: "Erro ao salvar Asset",
+        title: t("assets.toast.saveError"),
         description: String(err),
       });
     }
@@ -189,8 +189,8 @@ export function AssetsView({
     await api.deleteAsset(asset.id);
     notify({
       kind: "info",
-      title: "Asset removido",
-      description: `${asset.name} foi removido do SQLite local.`,
+      title: t("assets.toast.deletedTitle"),
+      description: `${asset.name} ${t("assets.toast.deletedDesc")}`,
     });
     onRefresh();
   };
@@ -199,8 +199,8 @@ export function AssetsView({
     await api.clearAssetResults(asset.id);
     notify({
       kind: "success",
-      title: "Resultados limpos",
-      description: `Achados, scans e rotas de "${asset.name}" foram limpos (cadastro preservado).`,
+      title: t("assets.toast.clearedTitle"),
+      description: `${t("assets.toast.clearedPrefix")} "${asset.name}" ${t("assets.toast.clearedSuffix")}`,
     });
     onRefresh();
   };
@@ -217,15 +217,15 @@ export function AssetsView({
         const summary = await api.importHar(asset.id, text);
         notify({
           kind: summary.critical_count > 0 ? "error" : "success",
-          title: `HAR Replay concluído (${asset.name})`,
-          description: `${summary.routes_count ?? 0} rota(s) testadas • ${summary.findings_count} achado(s).`,
+          title: `${t("assets.toast.harDoneTitle")} (${asset.name})`,
+          description: `${summary.routes_count ?? 0} ${t("assets.toast.harTested")} • ${summary.findings_count} ${t("assets.toast.harFindings")}`,
         });
         onRefresh();
         onScanComplete?.();
       } catch (err) {
         notify({
           kind: "error",
-          title: "Erro ao importar .HAR",
+          title: t("assets.toast.harError"),
           description: String(err),
         });
       }
@@ -264,10 +264,10 @@ export function AssetsView({
       {assets.length === 0 ? (
         <div className="apple-card rounded-2xl py-14 px-6 text-center">
           <p className="text-[14px] font-medium text-neutral-700 dark:text-neutral-200">
-            Nenhum projeto cadastrado ainda.
+            {t("assets.empty.title")}
           </p>
           <p className="text-[13px] text-neutral-500 dark:text-neutral-400 mt-1">
-            Clique em <strong>Novo Asset</strong> para conectar uma pasta local e/ou URL do seu site.
+            {t("assets.empty.desc")}
           </p>
         </div>
       ) : (
@@ -283,7 +283,7 @@ export function AssetsView({
                     </h3>
                     <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/12 text-blue-600 dark:text-blue-400">
                       <ShieldCheck className="h-3 w-3" />
-                      {a.scan_profile === "passive_prod" ? "Produção (Passivo)" : "Local (Ativo)"}
+                      {a.scan_profile === "passive_prod" ? t("assets.profile.passiveProd") : t("assets.profile.activeLocal")}
                     </span>
                     {(a.auth_config?.user_a_token ||
                       a.auth_config?.user_b_token ||
@@ -301,7 +301,7 @@ export function AssetsView({
                       type="button"
                       onClick={() => handleClearResults(a)}
                       className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-amber-500 hover:bg-amber-500/10"
-                      title="Limpar resultados dos testes (mantém o asset)"
+                      title={t("assets.action.clearTitle")}
                     >
                       <Eraser className="h-4 w-4" />
                     </button>
@@ -309,7 +309,7 @@ export function AssetsView({
                       type="button"
                       onClick={() => openEditModal(a)}
                       className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-blue-500 hover:bg-blue-500/10"
-                      title="Editar asset"
+                      title={t("assets.action.editTitle")}
                     >
                       <Pencil className="h-4 w-4" />
                     </button>
@@ -317,7 +317,7 @@ export function AssetsView({
                       type="button"
                       onClick={() => handleDelete(a)}
                       className="apple-pressable p-2 rounded-xl text-neutral-400 hover:text-rose-500 hover:bg-rose-500/10"
-                      title="Remover asset"
+                      title={t("assets.action.deleteTitle")}
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -389,63 +389,63 @@ export function AssetsView({
                     items={[
                       {
                         id: "prod",
-                        label: "Nativo — Produção (Passivo)",
+                        label: t("assets.menu.prod"),
                         onSelect: () => triggerScan(a, "passive_prod", false),
                       },
                       {
                         id: "local",
-                        label: "Nativo — Local / Staging (Ativo)",
+                        label: t("assets.menu.local"),
                         onSelect: () => triggerScan(a, "active_local", false),
                       },
                       {
                         id: "full",
-                        label: "Completo (+ Scanners Linux)",
+                        label: t("assets.menu.full"),
                         onSelect: () => triggerScan(a, undefined, true),
                       },
                       {
                         id: "har",
-                        label: "Importar .HAR (Replay DevTools)",
+                        label: t("assets.menu.har"),
                         icon: <Upload className="h-3.5 w-3.5" />,
                         onSelect: () => handleImportHar(a),
                       },
                       {
                         id: "export-html",
-                        label: "Exportar Relatório HTML",
+                        label: t("assets.menu.exportHtml"),
                         icon: <FileText className="h-3.5 w-3.5" />,
                         onSelect: async () => {
                           const rep = await api.generateAndSaveReport("html", a.id);
                           notify({
                             kind: "success",
-                            title: "Relatório HTML gerado",
-                            description: `${rep.title} salvo em Relatórios.`,
+                            title: t("assets.toast.reportHtmlTitle"),
+                            description: `${rep.title} ${t("assets.toast.reportSavedSuffix")}`,
                           });
                           onReportGenerated?.(rep);
                         },
                       },
                       {
                         id: "export-md",
-                        label: "Exportar Relatório Markdown",
+                        label: t("assets.menu.exportMd"),
                         icon: <FileText className="h-3.5 w-3.5" />,
                         onSelect: async () => {
                           const rep = await api.generateAndSaveReport("md", a.id);
                           notify({
                             kind: "success",
-                            title: "Relatório Markdown gerado",
-                            description: `${rep.title} salvo em Relatórios.`,
+                            title: t("assets.toast.reportMdTitle"),
+                            description: `${rep.title} ${t("assets.toast.reportSavedSuffix")}`,
                           });
                           onReportGenerated?.(rep);
                         },
                       },
                       {
                         id: "export-sarif",
-                        label: "Exportar Relatório SARIF",
+                        label: t("assets.menu.exportSarif"),
                         icon: <FileText className="h-3.5 w-3.5" />,
                         onSelect: async () => {
                           const rep = await api.generateAndSaveReport("sarif", a.id);
                           notify({
                             kind: "success",
-                            title: "Relatório SARIF gerado",
-                            description: `${rep.title} salvo em Relatórios.`,
+                            title: t("assets.toast.reportSarifTitle"),
+                            description: `${rep.title} ${t("assets.toast.reportSavedSuffix")}`,
                           });
                           onReportGenerated?.(rep);
                         },
@@ -480,7 +480,7 @@ export function AssetsView({
             />
           </div>
           <div>
-            <label className="block font-medium mb-1">Pasta Local (código-fonte)</label>
+            <label className="block font-medium mb-1">{t("assets.modal.localPath")}</label>
             <input
               value={localPath}
               onChange={(e) => setLocalPath(e.target.value)}
@@ -490,7 +490,7 @@ export function AssetsView({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-medium mb-1">URL Local</label>
+              <label className="block font-medium mb-1">{t("assets.modal.localUrl")}</label>
               <input
                 value={localUrl}
                 onChange={(e) => setLocalUrl(e.target.value)}
@@ -499,7 +499,7 @@ export function AssetsView({
               />
             </div>
             <div>
-              <label className="block font-medium mb-1">URL Produção</label>
+              <label className="block font-medium mb-1">{t("assets.modal.prodUrl")}</label>
               <input
                 value={prodUrl}
                 onChange={(e) => setProdUrl(e.target.value)}
@@ -509,7 +509,7 @@ export function AssetsView({
             </div>
           </div>
           <div>
-            <label className="block font-medium mb-1">Domínios na Whitelist (separados por vírgula)</label>
+            <label className="block font-medium mb-1">{t("assets.modal.whitelist")}</label>
             <input
               value={whitelistRaw}
               onChange={(e) => setWhitelistRaw(e.target.value)}
@@ -518,7 +518,7 @@ export function AssetsView({
             />
           </div>
           <div>
-            <label className="block font-medium mb-1">Perfil Padrão de Scan</label>
+            <label className="block font-medium mb-1">{t("assets.modal.defaultProfile")}</label>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -529,7 +529,7 @@ export function AssetsView({
                     : "border-black/10 dark:border-white/10"
                 }`}
               >
-                Produção (Passivo / Seguro)
+                {t("assets.modal.profileProd")}
               </button>
               <button
                 type="button"
@@ -540,7 +540,7 @@ export function AssetsView({
                     : "border-black/10 dark:border-white/10"
                 }`}
               >
-                Local / Staging (Ativo)
+                {t("assets.modal.profileLocal")}
               </button>
             </div>
           </div>
@@ -593,14 +593,14 @@ export function AssetsView({
                       <input
                         value={userAEmail}
                         onChange={(e) => setUserAEmail(e.target.value)}
-                        placeholder="Email Usuário A"
+                        placeholder={t("assets.modal.userAEmail")}
                         className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
                       />
                       <input
                         type="password"
                         value={userAPassword}
                         onChange={(e) => setUserAPassword(e.target.value)}
-                        placeholder="Senha Usuário A"
+                        placeholder={t("assets.modal.userAPass")}
                         className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
                       />
                     </div>
@@ -608,14 +608,14 @@ export function AssetsView({
                       <input
                         value={userBEmail}
                         onChange={(e) => setUserBEmail(e.target.value)}
-                        placeholder="Email Usuário B"
+                        placeholder={t("assets.modal.userBEmail")}
                         className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
                       />
                       <input
                         type="password"
                         value={userBPassword}
                         onChange={(e) => setUserBPassword(e.target.value)}
-                        placeholder="Senha Usuário B"
+                        placeholder={t("assets.modal.userBPass")}
                         className="apple-card w-full px-3 py-1.5 rounded-xl text-[11px] outline-none"
                       />
                     </div>
@@ -630,7 +630,7 @@ export function AssetsView({
                       spellCheck={false}
                       value={userAToken}
                       onChange={(e) => setUserAToken(e.target.value)}
-                      placeholder="Bearer Token — Usuário A (comum)"
+                      placeholder={t("assets.modal.userAToken")}
                       className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                     <input
@@ -639,7 +639,7 @@ export function AssetsView({
                       spellCheck={false}
                       value={userBToken}
                       onChange={(e) => setUserBToken(e.target.value)}
-                      placeholder="Bearer Token — Usuário B (para testar IDOR)"
+                      placeholder={t("assets.modal.userBToken")}
                       className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                   </div>
@@ -653,7 +653,7 @@ export function AssetsView({
                       spellCheck={false}
                       value={userACookie}
                       onChange={(e) => setUserACookie(e.target.value)}
-                      placeholder="Cookie — Usuário A (ex.: session=abc...)"
+                      placeholder={t("assets.modal.userACookie")}
                       className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                     <input
@@ -662,7 +662,7 @@ export function AssetsView({
                       spellCheck={false}
                       value={userBCookie}
                       onChange={(e) => setUserBCookie(e.target.value)}
-                      placeholder="Cookie — Usuário B (para testar IDOR)"
+                      placeholder={t("assets.modal.userBCookie")}
                       className="media-sensitive apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                     />
                   </div>
@@ -671,7 +671,7 @@ export function AssetsView({
                 <input
                   value={sampleResourceId}
                   onChange={(e) => setSampleResourceId(e.target.value)}
-                  placeholder="ID de recurso do Usuário A (ex.: order_123)"
+                  placeholder={t("assets.modal.sampleResourceId")}
                   className="apple-card w-full px-3 py-1.5 rounded-xl font-mono text-[11px] outline-none"
                 />
               </div>
@@ -687,13 +687,13 @@ export function AssetsView({
               }}
               className="apple-pressable px-4 py-2 rounded-xl bg-black/5 dark:bg-white/10 font-medium"
             >
-              Cancelar
+              {t("assets.modal.cancel")}
             </button>
             <button
               type="submit"
               className="apple-pressable px-4 py-2 rounded-xl bg-blue-500 hover:bg-blue-600 text-white font-medium"
             >
-              {editingId ? "Salvar Alterações" : "Salvar Asset"}
+              {editingId ? t("assets.modal.saveChanges") : t("assets.modal.saveAsset")}
             </button>
           </div>
         </form>
