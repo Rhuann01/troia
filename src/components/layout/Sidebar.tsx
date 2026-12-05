@@ -1,4 +1,5 @@
 import React from "react";
+import pkg from "../../../package.json";
 import {
   Bell,
   Bug,
@@ -128,7 +129,7 @@ export function Sidebar({
 
       <div className="pt-3 border-t border-black/8 dark:border-white/10 flex items-center justify-between px-2">
         <span className="text-[12px] text-neutral-500 dark:text-neutral-400 font-medium">
-          Linux Native • v0.1.1
+          Linux Native • v{pkg.version}
         </span>
         <button
           type="button"
